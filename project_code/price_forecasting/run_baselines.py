@@ -24,6 +24,11 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+import matplotlib
+
+# The training machine is accessed through SSH and has no desktop event loop.
+# Select a file-only backend before importing pyplot so PNG generation is stable.
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
