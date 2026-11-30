@@ -171,7 +171,7 @@ def engineer_features(frame: pd.DataFrame) -> pd.DataFrame:
     frame["slot"] = stamp.dt.hour * 2 + stamp.dt.minute // 30
     frame["hour_sin"] = np.sin(2 * np.pi * frame["slot"] / 48)
     frame["hour_cos"] = np.cos(2 * np.pi * frame["slot"] / 48)
-    frame["day_of_week"] = stamp.dt.dayofweek
+    frame["day_of_week"] = stamp.dt.day_of_week
     frame["dow_sin"] = np.sin(2 * np.pi * frame["day_of_week"] / 7)
     frame["dow_cos"] = np.cos(2 * np.pi * frame["day_of_week"] / 7)
     frame["is_weekend"] = (frame["day_of_week"] >= 5).astype(int)

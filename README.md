@@ -18,6 +18,7 @@ project_code/
   data_visualization/price_visualization.py  Desktop explorer for prices and features
   price_forecasting/EXPERIMENT_PLAN.md       Full experiment protocol and model design
   price_forecasting/run_baselines.py         Leakage-safe four-market baseline runner
+  price_forecasting/run_spike_models.py      Scarcity and price-spike model comparison
   price_forecasting/EXPERIMENT_LOG.md        Protocol and result-change log
 literature review/
   电价预测文献导航_四市场与可用特征.md          Curated literature guide
