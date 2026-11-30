@@ -17,6 +17,8 @@ The project uses only information available before the relevant trading period: 
 project_code/
   data_visualization/price_visualization.py  Desktop explorer for prices and features
   price_forecasting/EXPERIMENT_PLAN.md       Full experiment protocol and model design
+  price_forecasting/run_baselines.py         Leakage-safe four-market baseline runner
+  price_forecasting/EXPERIMENT_LOG.md        Protocol and result-change log
 literature review/
   电价预测文献导航_四市场与可用特征.md          Curated literature guide
 BESS竞赛数据说明.md                            Data and competition explanation (Chinese)
@@ -59,4 +61,4 @@ Read [`EXPERIMENT_PLAN.md`](project_code/price_forecasting/EXPERIMENT_PLAN.md) b
 
 ## Status
 
-The repository currently contains the data explorer, data documentation, literature guide, and an implementation-ready experiment plan. Price-model training code has not yet been implemented.
+The repository contains the data explorer, data documentation, literature guide, experiment protocol, and the first executable baseline runner. Model outputs are written to `project_code/price_forecasting/outputs/` and stay local.
