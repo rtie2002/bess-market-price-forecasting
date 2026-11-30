@@ -1,0 +1,35 @@
+# Competition data and source material stay local.
+/(Part 1) Phase_1_Competition_Training_Datasets/
+/(Part 2) Phase_1_Competition_Training_Datasets/
+/Phase_1_Competition_Test_Dataset/
+/*.pdf
+/*.xlsx
+/literature review/*.pdf
+/literature review/*.url
+
+# Local rendering/cache directories.
+/tmp/
+
+# Python and editor artefacts.
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+.env
+
+# Generated experiment artefacts: preserve locally, never commit.
+project_code/**/outputs/
+project_code/**/checkpoints/
+project_code/**/runs/
+project_code/**/reports/
+*.pt
+*.pth
+*.ckpt
+*.joblib
+*.pkl
