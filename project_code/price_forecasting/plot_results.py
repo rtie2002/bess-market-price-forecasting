@@ -1,32 +1,64 @@
 """Render saved TCN training and October backtest results in a fresh process."""
 
+from datetime import timedelta
 from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 import pandas as pd
+
+from dataset_preprocessing import PRICE_COLUMNS
 
 
 OUT = Path(__file__).resolve().parent / "outputs" / "tcn_first_run"
 NAMES = ("energy", "primary", "contingency", "regulation")
 
 
+def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> None:
+    """Compare the four observed and predicted prices for one time span."""
+    fig, axes = plt.subplots(4, 1, figsize=(15, 9), sharex=True, layout="constrained")
+    for ax, market, price_column in zip(axes, NAMES, PRICE_COLUMNS):
+        ax.plot(frame["period_sgt"], frame[f"actual_{price_column}"],
+                lw=1.2, label="Actual")
+        ax.plot(frame["period_sgt"], frame[f"predicted_{price_column}"],
+                lw=1.2, label="Predicted")
+        ax.set_ylabel(f"{market.title()}\nS$/MWh")
+        ax.grid(alpha=0.25)
+        ax.legend(loc="upper right", ncol=2)
+
+    timezone = frame["period_sgt"].dt.tz
+    if scale == "daily":
+        start = frame["period_sgt"].iloc[0].normalize()
+        axes[-1].set_xlim(start, start + pd.Timedelta(days=1))
+        axes[-1].xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 3), tz=timezone))
+        axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%H:%M", tz=timezone))
+    elif scale == "weekly":
+        axes[-1].xaxis.set_major_locator(mdates.DayLocator(tz=timezone))
+        axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%a %d %b", tz=timezone))
+    else:
+        axes[-1].xaxis.set_major_locator(mdates.WeekdayLocator(byweekday=mdates.MO, tz=timezone))
+        axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%d %b", tz=timezone))
+    axes[-1].set_xlabel("Singapore time")
+    fig.suptitle(title)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 def main() -> None:
     metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test'")
-    fig, ax = plt.subplots(figsize=(10, 3.6))
+    fig, ax = plt.subplots(figsize=(9, 1.8))
     ax.axis("off")
     rows = [[market.title(), f"{row.mae_sgd_mwh:.2f}",
              f"{row.rmse_sgd_mwh:.2f}", f"{row.spike_mae_sgd_mwh:.2f}"]
             for market, row in zip(NAMES, metrics.itertuples())]
     table = ax.table(cellText=rows, colLabels=["Market", "MAE", "RMSE", "Spike MAE"],
-                     loc="center", cellLoc="center")
+                     bbox=[0, 0, 1, 0.82], cellLoc="center")
     table.auto_set_font_size(False)
-    table.set_fontsize(12)
-    table.scale(1, 1.7)
-    ax.set_title("October backtest | S$/MWh (spikes: above July–August P99)", pad=18)
-    fig.tight_layout()
-    fig.savefig(OUT / "october_metrics_table.png", dpi=170)
+    table.set_fontsize(11)
+    ax.set_title("October backtest | S$/MWh | spikes above July–August P99", pad=3)
+    fig.savefig(OUT / "october_metrics_table.png", dpi=170, bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
 
     loss = pd.read_csv(OUT / "loss_history.csv")
@@ -41,23 +73,27 @@ def main() -> None:
     plt.close(fig)
 
     frame = pd.read_csv(OUT / "test_predictions.csv")
-    time = pd.to_datetime(frame.period_sgt)
-    for subset, name in ((frame, "october_price_overlay"),
-                         (frame.loc[time.dt.day.eq(12)], "october_12_price_overlay")):
-        dates = pd.to_datetime(subset.period_sgt)
-        fig, axes = plt.subplots(4, 1, figsize=(14, 10), sharex=True)
-        for ax, market in zip(axes, NAMES):
-            actual_col = next(c for c in subset if c.startswith("actual_") and c.split("_")[1] == market)
-            predicted_col = actual_col.replace("actual_", "predicted_", 1)
-            ax.plot(dates, subset[actual_col], lw=1, label="Actual")
-            ax.plot(dates, subset[predicted_col], lw=1, label="TCN")
-            ax.set_ylabel(f"{market.title()}\nS$/MWh")
-            ax.grid(alpha=0.2)
-            ax.legend(loc="upper right")
-        axes[-1].set_xlabel("Singapore time")
-        fig.tight_layout()
-        fig.savefig(OUT / f"{name}.png", dpi=170)
-        plt.close(fig)
+    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
+    waveforms = OUT / "waveforms"
+    (waveforms / "weekly").mkdir(parents=True, exist_ok=True)
+    (waveforms / "daily").mkdir(parents=True, exist_ok=True)
+    plot_waveform(frame, waveforms / "overall.png", "October backtest | all half-hour periods", "overall")
+
+    # Weeks run Monday–Sunday. October's first and last weeks are partial.
+    week_start = (frame["period_sgt"] - pd.to_timedelta(frame["period_sgt"].dt.dayofweek, unit="D")).dt.date
+    for monday, subset in frame.groupby(week_start, sort=True):
+        sunday = monday + timedelta(days=6)
+        span = f"{monday}_to_{sunday}"
+        plot_waveform(subset, waveforms / "weekly" / f"{span}.png",
+                      f"October backtest | week {monday} to {sunday}", "weekly")
+
+    for day, subset in frame.groupby(frame["period_sgt"].dt.date, sort=True):
+        plot_waveform(subset, waveforms / "daily" / f"{day}.png",
+                      f"October backtest | {day}", "daily")
+
+    # These two figures were saved at the output root by older runs.
+    for old_name in ("october_price_overlay.png", "october_12_price_overlay.png"):
+        (OUT / old_name).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

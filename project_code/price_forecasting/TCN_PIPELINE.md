@@ -27,6 +27,8 @@ Inputs are scaled using training-period median/IQR, except zero-IQR outage input
 | `november_predictions_pre_refit.csv` | November predictions from the July–August backtest checkpoint, for comparison only. |
 | `best_model.pt`, `model_metadata.json` | July–August checkpoint and preprocessing constants used for October. |
 | `november_model.pt`, `november_model_metadata.json` | Final refit checkpoint and its distinct preprocessing constants. |
-| `loss_history.png`, `october_price_overlay.png`, `october_12_price_overlay.png` | Training curve and actual-versus-predicted plots. |
+| `loss_history.png`, `october_metrics_table.png` | Training curve and compact October metrics table. |
+| `waveforms/overall.png` | All October half-hour actual and predicted prices. |
+| `waveforms/weekly/`, `waveforms/daily/` | One actual-versus-predicted plot per calendar week (Monday–Sunday) and day. The first and last October weeks are partial. |
 
 The October backtest is retrospective: the code loads October rows from the official training forecast file and predicts without using October prices as inputs. Its prices are used **only** for metrics. The first October decision is 2026-09-30 22:00 SGT, so the final four September price labels are excluded from checkpoint selection. The first November decision is 2026-10-31 22:00 SGT. For the separate final refit, the code assumes a clearing price becomes available after its 30-minute delivery period; thus it excludes October 31 periods after 21:30. The source price file does not provide a publication timestamp, so this assumption needs confirmation before operational deployment.
