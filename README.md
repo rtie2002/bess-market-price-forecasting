@@ -1,71 +1,29 @@
 # BESS Market Price Forecasting
 
-Research code and experiment design for the EMA Battery Energy Storage System (BESS) Bidding Algorithm Hackathon.
+Research code for predicting four synthetic half-hour market prices: Energy, Primary Reserve, Contingency Reserve, and Regulation.
 
-The price-forecasting module predicts four 30-minute synthetic market-clearing prices:
+## Run on the training machine
 
-- Energy
-- Primary Reserve
-- Contingency Reserve
-- Regulation
-
-The project uses only information available before the relevant trading period: pre-dispatch load and solar forecasts, known outages, and calendar variables. The experiment design also defines a separately audited extension using delayed historical generation offer stacks.
-
-## Repository contents
-
-```text
-project_code/
-  data_visualization/price_visualization.py  Desktop explorer for prices and features
-  price_forecasting/EXPERIMENT_PLAN.md       Full experiment protocol and model design
-  price_forecasting/run_baselines.py         Leakage-safe four-market baseline runner
-  price_forecasting/run_spike_models.py      Scarcity and price-spike model comparison
-  price_forecasting/EXPERIMENT_LOG.md        Protocol and result-change log
-literature review/
-  电价预测文献导航_四市场与可用特征.md          Curated literature guide
-BESS竞赛数据说明.md                            Data and competition explanation (Chinese)
-```
-
-## Local data setup
-
-The competition CSV files, official PDFs, Excel template, article PDFs, temporary renders, model checkpoints, and generated outputs are deliberately excluded from Git. They may be restricted competition material, large, or both.
-
-Keep the official files in this local layout before running the tools:
+The competition CSVs are not stored in Git. Place them in the existing `BESS/` layout:
 
 ```text
 BESS/
   (Part 1) Phase_1_Competition_Training_Datasets/
-  (Part 2) Phase_1_Competition_Training_Datasets/
+    training_pre_dispatch_forecasts.csv
+    training_market_clearing_prices.csv
   Phase_1_Competition_Test_Dataset/
+    november_pre_dispatch_forecasts.csv
 ```
 
-Install the current viewer dependencies with:
+From the BESS directory, with the desired Conda environment active:
 
 ```powershell
 python -m pip install -r requirements.txt
+python project_code/price_forecasting/dataset_preprocessing.py
+python project_code/price_forecasting/train.py
+python project_code/price_forecasting/plot_results.py
 ```
 
-Then run:
+The training script uses 3-hour and 2-hour forecasts to predict each target period two hours ahead. It trains on July–August 2026, selects a checkpoint using September labels available by the first October decision, and reports an October retrospective backtest. It then fits a separate model using labels available by the first November decision and writes 1,440 November predictions. Source data, generated datasets, checkpoints, and output files remain local and are ignored by Git.
 
-```powershell
-python project_code/data_visualization/price_visualization.py
-```
-
-## Research protocol
-
-Read [`EXPERIMENT_PLAN.md`](project_code/price_forecasting/EXPERIMENT_PLAN.md) before implementing models. Its core rules are:
-
-1. Use a fixed, auditable prediction time: initially `lead_hours = 2.0`.
-2. Keep every input limited to information published by the prediction time.
-3. Select models with 7→8 and 7–8→9 month development backtests.
-4. Report October as a retrospective comparison. Earlier experiments already inspected this month.
-5. Refit on labels available by the first November decision and generate 1,440 four-market predictions.
-
-## Status
-
-The active forecasting pipeline is documented in [PIPELINE.md](project_code/price_forecasting/PIPELINE.md). Earlier runners remain available to reproduce the first two experiments.
-
-```powershell
-python project_code/price_forecasting/train.py --output project_code/price_forecasting/outputs/pipeline_v2
-```
-
-The run writes the model, four-market metrics, leakage audit, charts and November forecasts to the output directory. See the [experiment log](project_code/price_forecasting/EXPERIMENT_LOG.md) for measured results.
+Read [TCN_PIPELINE.md](project_code/price_forecasting/TCN_PIPELINE.md) for the data split, features, normalization, and output file descriptions. The earlier [PIPELINE.md](project_code/price_forecasting/PIPELINE.md) documents a retired design and has commands that no longer apply.

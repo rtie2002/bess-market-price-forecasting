@@ -1,198 +1,385 @@
-"""Run the four-market study and export a reusable model and predictions."""
+"""Train a four-price TCN and export October and November forecasts."""
 
-import argparse
-import hashlib
+import importlib.util
 import json
-import logging
-from pathlib import Path
+import shutil
 import sys
-import time
+from pathlib import Path
 
-import joblib
 import numpy as np
 import pandas as pd
-import sklearn
-from threadpoolctl import threadpool_limits
+import torch
+import yaml
+from torch.utils.data import DataLoader, Dataset
 
-from data import ASOF, DEVELOPMENT, ISSUE, OCTOBER, SOURCE_FILES, TARGETS, TIME, load_data, training_labels
-from evaluate import ALERT_THRESHOLD, learning_plot, plot_metric_table, plot_overlay, score
-from features import BASE, CURRENT, FULL, OFFER_PUB, add_offers, forecast_features
-from models import PointModel, SeasonalMedian, SpikeRisk
-from run_baselines import git_revision
-
-ROOT = Path(__file__).resolve().parents[2]
-SEED = 20261201
-PRED = [name.replace("_price_", "_price_pred_") for name in TARGETS]
-LOG = logging.getLogger(__name__)
+from dataset_preprocessing import CALENDAR_COLUMNS, LEADS, PRICE_COLUMNS, lead_tag
 
 
-def build_features(forecasts, root, use_offers):
-    frame = forecast_features(forecasts)
-    pd.testing.assert_frame_equal(forecast_features(forecasts.iloc[::-1]), frame)
-    cutoff = pd.Timestamp("2026-09-01", tz="Asia/Singapore")
-    prefix = forecasts.loc[forecasts[ASOF] < cutoff]
-    pd.testing.assert_frame_equal(forecast_features(prefix), frame.loc[frame[ASOF] < cutoff])
-    offer_columns, offer_audit = [], {}
-    if use_offers:
-        frame, offer_columns, offer_audit = add_offers(frame, root)
-    return frame, offer_columns, offer_audit
+HERE = Path(__file__).resolve().parent
+WIDE_CSV = HERE / "dataset" / "training_forecasts_wide_with_prices.csv"
+NOVEMBER_CSV = HERE.parents[1] / "Phase_1_Competition_Test_Dataset" / "november_pre_dispatch_forecasts.csv"
+OUTPUT_DIR = HERE / "outputs" / "tcn_first_run"
+
+spec = importlib.util.spec_from_file_location("tcn_model", HERE / "model.py" / "tcn.py")
+tcn_model = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tcn_model)
+TCNPriceForecaster = tcn_model.TCNPriceForecaster
 
 
-def candidates(offer_columns):
-    config = {
-        "seasonal": ("seasonal", ["slot", "is_weekend"]),
-        "ridge_current": ("ridge", CURRENT),
-        "ridge_lags": ("ridge", BASE),
-        "ridge_scarcity": ("ridge", FULL),
-        "hgb_scarcity": ("hgb", FULL),
-        "p99_mixture": ("hgb", FULL),
-        "mlp_shared": ("mlp_shared", FULL),
-        "mlp_independent": ("mlp_independent", FULL),
+class PriceWindows(Dataset):
+    """Return historical X, target-period X, and four price labels per sample."""
+
+    def __init__(self, features: np.ndarray, targets: np.ndarray,
+                 indices: np.ndarray, window: int, periods: pd.Series) -> None:
+        self.features = torch.from_numpy(features.astype(np.float32))
+        self.targets = torch.from_numpy(targets.astype(np.float32))
+        self.indices = indices
+        self.window = window
+        self.target_periods = periods.iloc[indices].reset_index(drop=True)
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+    def __getitem__(self, item: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        i = int(self.indices[item])
+        return self.features[i - self.window:i], self.features[i], self.targets[i]
+
+
+def make_dataloaders(config_path: Path = HERE / "config.yaml") -> tuple[dict, dict]:
+    """Read the saved dataset and build chronological train/valid/test loaders.
+
+    The wide CSV has all four forecast vintages. Only vintages issued by the
+    configured decision time are selected as model inputs.
+    """
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    window = int(config["data"]["history_window_steps"])
+    lead_hours = float(config["data"]["forecast_lead_hours"])
+    if lead_hours not in LEADS:
+        raise ValueError(f"Choose a forecast lead from {LEADS}")
+
+    periods = pd.read_csv(WIDE_CSV)
+    if tuple(periods.columns[-4:]) != PRICE_COLUMNS:
+        raise ValueError("The saved CSV must end with the four price labels")
+    periods["period_sgt"] = pd.to_datetime(
+        periods["period_sgt"], utc=True
+    ).dt.tz_convert("Asia/Singapore")
+    periods = periods.sort_values("period_sgt").reset_index(drop=True)
+    time = periods["period_sgt"]
+    if time.duplicated().any() or not time.diff().iloc[1:].eq(pd.Timedelta(minutes=30)).all():
+        raise ValueError("Expected unique, continuous half-hour target periods")
+
+    # For a 2-hour decision, 3h and 2h vintages are available; 1h and 0.5h
+    # are still in the CSV but must not enter X. Source issue times were
+    # checked when dataset_preprocessing.py generated the CSV.
+    available = [lead for lead in LEADS if lead >= lead_hours]
+    current_tag = lead_tag(lead_hours)
+    periods["forecast_net_demand_mw"] = (
+        periods[f"forecast_load_mw_{current_tag}"]
+        - periods[f"forecast_solar_mw_{current_tag}"]
+    )
+    input_columns = (
+        *(f"forecast_load_mw_{lead_tag(lead)}" for lead in available),
+        *(f"forecast_solar_mw_{lead_tag(lead)}" for lead in available),
+        *(f"known_outage_mw_at_issue_{lead_tag(lead)}" for lead in available),
+        "forecast_net_demand_mw",
+        *CALENDAR_COLUMNS,
+    )
+
+    # Split by target period. The first September forecast is made before
+    # September begins, so exclude late-August labels unavailable at that time.
+    september = pd.Timestamp("2026-09-01", tz="Asia/Singapore")
+    october = pd.Timestamp("2026-10-01", tz="Asia/Singapore")
+    indices = np.arange(window, len(periods))
+    first_valid_asof = september - pd.Timedelta(hours=lead_hours)
+    first_test_asof = october - pd.Timedelta(hours=lead_hours)
+    train_idx = indices[(time.iloc[indices] + pd.Timedelta(minutes=30)) <= first_valid_asof]
+    # The checkpoint used for the first October decision cannot be selected
+    # with September prices whose delivery period ends after that decision.
+    valid_idx = indices[(time.iloc[indices] >= september)
+                        & ((time.iloc[indices] + pd.Timedelta(minutes=30)) <= first_test_asof)]
+    test_idx = indices[time.iloc[indices] >= october]
+
+    x = periods.loc[:, input_columns].to_numpy(dtype=np.float64)
+    y = periods.loc[:, PRICE_COLUMNS].to_numpy(dtype=np.float64)
+    if not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError("Missing or non-finite input/price in saved CSV")
+
+    # Normalize each X column and each of the four price columns separately.
+    # Fit the constants on training dates only; validation/test dates must not
+    # influence them. fit_x also includes the first `window` rows: those rows
+    # are input history for training samples, but are never training labels.
+    fit_x = x[:train_idx[-1] + 1]
+    # For input column j: median_j = median(fit_x[:, j]);
+    # IQR_j = Q75(fit_x[:, j]) - Q25(fit_x[:, j]). IQR measures the width
+    # of the middle 50% of values and is less affected by rare extremes
+    # than the standard deviation used in z-score normalization.
+    x_median = np.median(fit_x, axis=0)
+    x_scale = np.subtract(*np.percentile(fit_x, [75, 25], axis=0))
+    # Sparse outage MW has IQR=0. Use its training standard deviation instead,
+    # so 1000 MW does not enter the network as 1000 while load is near 1.
+    # Keep binary calendar flags in their original 0/1 range.
+    for j, column in enumerate(input_columns):
+        if x_scale[j] == 0:
+            x_scale[j] = (np.std(fit_x[:, j]) if column != "is_weekend" else 1.0)
+    x_scale[x_scale == 0] = 1.0
+    # Use only price labels selected for training, and fit a different median
+    # and IQR for Energy, Primary, Contingency, and Regulation (axis=0).
+    y_median = np.median(y[train_idx], axis=0)
+    y_scale = np.subtract(*np.percentile(y[train_idx], [75, 25], axis=0))
+    y_scale[y_scale == 0] = 1.0
+    # X_scaled_j = (X_j - median_j) / IQR_j. This applies to every row after
+    # the constants have been fit; X itself is not passed through asinh.
+    x = (x - x_median) / x_scale
+    # y_scaled_k = asinh((price_k - median_k) / IQR_k). asinh compresses large
+    # positive AND negative deviations while remaining defined at zero.
+    # A model predicts y_scaled; recover S$/MWh with the inverse below:
+    # price_k = median_k + IQR_k * sinh(predicted_y_scaled_k).
+    y = np.arcsinh((y - y_median) / y_scale)
+
+    batch_size = int(config["training"]["batch_size"])
+    loaders = {
+        "train": DataLoader(PriceWindows(x, y, train_idx, window, time),
+                            batch_size=batch_size, shuffle=True),
+        "valid": DataLoader(PriceWindows(x, y, valid_idx, window, time),
+                            batch_size=batch_size, shuffle=False),
+        "test": DataLoader(PriceWindows(x, y, test_idx, window, time),
+                           batch_size=batch_size, shuffle=False),
     }
-    if offer_columns:
-        config["hgb_offers"] = ("hgb", FULL + offer_columns)
-    return config
+    scales = {
+        "input_columns": input_columns,
+        "price_columns": PRICE_COLUMNS,
+        "forecast_lead_hours": lead_hours,
+        "history_window_steps": window,
+        "training_last_period": str(time.iloc[train_idx[-1]]),
+        "october_history": periods.loc[time >= pd.Timestamp("2026-10-31", tz="Asia/Singapore"), ["period_sgt", *input_columns]].tail(window).copy(),
+        "x_median": x_median,
+        "x_scale": x_scale,
+        "y_median": y_median,
+        "y_scale": y_scale,
+        "inverse_prices": lambda z: y_median + y_scale * np.sinh(z),
+    }
+    return loaders, scales
 
 
-def fit(name, config, x, y, validation=None):
-    kind, columns = config[name]
-    model = SeasonalMedian() if kind == "seasonal" else PointModel(kind, SEED)
-    v = (validation[0][columns], validation[1]) if validation is not None else None
-    if kind == "seasonal":
-        model.fit(x[columns], y)
-    else:
-        model.fit(x[columns], y, v)
-    return {"name": name, "model": model, "columns": columns}
+def predict_loader(model, loader, device, scales):
+    """Return real and predicted prices in S$/MWh, in time order."""
+    model.eval()
+    actual, predicted = [], []
+    with torch.no_grad():
+        for history, current, target in loader:
+            estimate = model(history.to(device), current.to(device)).cpu().numpy()
+            predicted.append(estimate)
+            actual.append(target.numpy())
+    inverse = scales["inverse_prices"]
+    return inverse(np.concatenate(actual)), inverse(np.concatenate(predicted))
 
 
-def predict(bundle, x):
-    point = bundle["model"].predict(x[bundle["columns"]])
-    risk = bundle["risk"].predict(x[FULL])
-    if bundle["name"] == "p99_mixture":
-        point = (1 - risk) * point + risk * bundle["risk"].high_price
-    if not np.isfinite(point).all() or not np.isfinite(risk).all():
-        raise ValueError("Non-finite predictions")
-    return point, risk
+def make_november_inputs(scales):
+    """Use only forecast vintages issued by each November decision time."""
+    f = pd.read_csv(NOVEMBER_CSV, usecols=[
+        "period_sgt", "issue_time_sgt", "lead_hours", "forecast_load_mw",
+        "forecast_solar_mw", "known_outage_mw_at_issue",
+    ])
+    f["period_sgt"] = pd.to_datetime(f["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
+    f["issue_time_sgt"] = pd.to_datetime(f["issue_time_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
+    if f.duplicated(["period_sgt", "lead_hours"]).any():
+        raise ValueError("Duplicate November target/lead pairs")
+    if not f["issue_time_sgt"].eq(f["period_sgt"] - pd.to_timedelta(f["lead_hours"], unit="h")).all():
+        raise ValueError("A November forecast was issued at the wrong time")
+    out = pd.DataFrame({"period_sgt": sorted(f["period_sgt"].unique())})
+    for lead in LEADS:
+        tag = lead_tag(lead)
+        v = f.loc[np.isclose(f["lead_hours"], lead), [
+            "period_sgt", "forecast_load_mw", "forecast_solar_mw",
+            "known_outage_mw_at_issue",
+        ]].copy()
+        v = v.rename(columns={name: f"{name}_{tag}" for name in v.columns if name != "period_sgt"})
+        out = out.merge(v, on="period_sgt", how="left", validate="one_to_one")
+    if out.isna().any().any() or not out["period_sgt"].diff().iloc[1:].eq(pd.Timedelta(minutes=30)).all():
+        raise ValueError("Missing or discontinuous November forecasts")
+    time = out["period_sgt"]
+    hour = time.dt.hour + time.dt.minute / 60
+    day = time.dt.dayofweek
+    out["hour_sin"] = np.sin(2 * np.pi * hour / 24)
+    out["hour_cos"] = np.cos(2 * np.pi * hour / 24)
+    out["dow_sin"] = np.sin(2 * np.pi * day / 7)
+    out["dow_cos"] = np.cos(2 * np.pi * day / 7)
+    out["is_weekend"] = (day >= 5).astype(float)
+    tag = lead_tag(scales["forecast_lead_hours"])
+    out["forecast_net_demand_mw"] = out[f"forecast_load_mw_{tag}"] - out[f"forecast_solar_mw_{tag}"]
+    return out
 
 
-def prediction_frame(x, point, risk):
-    result = x[[ASOF, ISSUE, "lead_hours"]].copy()
-    if OFFER_PUB in x:
-        result[OFFER_PUB] = x[OFFER_PUB]
-    result[PRED] = point
-    for i, name in enumerate(TARGETS):
-        result[f"risk_above_p99_{name.split('_')[0]}"] = risk[:, i]
+def predict_november(model, scales, device):
+    future = make_november_inputs(scales)
+    past = scales["october_history"]
+    data = pd.concat([past, future], ignore_index=True)
+    x = data.loc[:, scales["input_columns"]].to_numpy(dtype=np.float64)
+    x = (x - scales["x_median"]) / scales["x_scale"]
+    window = scales["history_window_steps"]
+    model.eval()
+    predictions = []
+    with torch.no_grad():
+        for start in range(0, len(future), 128):
+            ids = range(window + start, min(window + start + 128, len(x)))
+            history = torch.tensor(np.stack([x[i-window:i] for i in ids]), dtype=torch.float32, device=device)
+            current = torch.tensor(x[list(ids)], dtype=torch.float32, device=device)
+            predictions.append(model(history, current).cpu().numpy())
+    prices = scales["inverse_prices"](np.concatenate(predictions))
+    result = pd.DataFrame(prices, columns=PRICE_COLUMNS)
+    result.insert(0, "period_sgt", future["period_sgt"].astype(str))
     return result
 
 
+def refit_for_november(config, backtest_scales, epochs, device):
+    """Refit using labels available before the first November 2-hour decision.
+
+    October remains untouched for the reported backtest. Its labels can enter
+    this separate final model only after that backtest has been recorded.
+    """
+    periods = pd.read_csv(WIDE_CSV)
+    time = pd.to_datetime(periods["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
+    tag = lead_tag(backtest_scales["forecast_lead_hours"])
+    periods["forecast_net_demand_mw"] = periods[f"forecast_load_mw_{tag}"] - periods[f"forecast_solar_mw_{tag}"]
+    first_asof = pd.Timestamp("2026-11-01", tz="Asia/Singapore") - pd.Timedelta(hours=backtest_scales["forecast_lead_hours"])
+    indices = np.arange(backtest_scales["history_window_steps"], len(periods))
+    usable = indices[(time.iloc[indices] + pd.Timedelta(minutes=30)) <= first_asof]
+    last = int(usable[-1])
+    x = periods.loc[:, backtest_scales["input_columns"]].to_numpy(dtype=np.float64)
+    y = periods.loc[:, PRICE_COLUMNS].to_numpy(dtype=np.float64)
+    fit_x = x[:last + 1]
+    x_median = np.median(fit_x, axis=0)
+    x_scale = np.subtract(*np.percentile(fit_x, [75, 25], axis=0))
+    for j, column in enumerate(backtest_scales["input_columns"]):
+        if x_scale[j] == 0:
+            x_scale[j] = np.std(fit_x[:, j]) if column != "is_weekend" else 1.0
+    x_scale[x_scale == 0] = 1.0
+    y_median = np.median(y[usable], axis=0)
+    y_scale = np.subtract(*np.percentile(y[usable], [75, 25], axis=0))
+    y_scale[y_scale == 0] = 1.0
+    scaled_x = (x - x_median) / x_scale
+    scaled_y = np.arcsinh((y - y_median) / y_scale)
+    dataset = PriceWindows(scaled_x, scaled_y, usable, backtest_scales["history_window_steps"], time)
+    loader = DataLoader(dataset, batch_size=config["training"]["batch_size"], shuffle=True)
+    torch.manual_seed(config["training"]["seed"])
+    n_features = len(backtest_scales["input_columns"])
+    model = TCNPriceForecaster(n_features, n_features, **{
+        key: value for key, value in config["model"].items() if key != "name"
+    }).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config["training"]["learning_rate"],
+                                  weight_decay=config["training"]["weight_decay"])
+    loss_fn = torch.nn.HuberLoss(delta=config["training"]["huber_delta"])
+    records = []
+    for epoch in range(1, epochs + 1):
+        model.train()
+        total = 0.0
+        for history, current, target in loader:
+            history, current, target = (v.to(device) for v in (history, current, target))
+            loss = loss_fn(model(history, current), target)
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            total += loss.item() * len(target)
+        records.append({"epoch": epoch, "train_huber": total / len(dataset)})
+        if epoch % 10 == 0 or epoch == epochs:
+            print(f"final refit {epoch:03d}/{epochs} train {records[-1]['train_huber']:.4f}", flush=True)
+    torch.save(model.state_dict(), OUTPUT_DIR / "november_model.pt")
+    pd.DataFrame(records).to_csv(OUTPUT_DIR / "november_refit_loss.csv", index=False)
+    scales = dict(backtest_scales, x_median=x_median, x_scale=x_scale,
+                  y_median=y_median, y_scale=y_scale,
+                  inverse_prices=lambda z: y_median + y_scale * np.sinh(z),
+                  training_last_period=str(time.iloc[last]))
+    metadata = {"fit_samples": len(dataset), "epochs": epochs,
+                "training_last_period": str(time.iloc[last]),
+                "first_november_decision": str(first_asof),
+                "input_columns": scales["input_columns"], "price_columns": PRICE_COLUMNS,
+                "x_median": x_median.tolist(), "x_scale": x_scale.tolist(),
+                "y_median": y_median.tolist(), "y_scale": y_scale.tolist()}
+    (OUTPUT_DIR / "november_model_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return model, scales
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", type=Path, default=ROOT)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--lead-hours", type=float, choices=[.5, 1, 2, 3], default=2)
-    parser.add_argument("--label-delay-minutes", type=int, default=0, choices=range(0, 1441), metavar="0..1440")
-    parser.add_argument("--without-offers", action="store_true")
-    args = parser.parse_args()
-    out = args.output
-    out.mkdir(parents=True, exist_ok=False)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
-                        handlers=[logging.StreamHandler(), logging.FileHandler(out / "training.log", encoding="utf-8")])
-    started = time.perf_counter()
-    forecasts, labels = load_data(args.data_root, args.lead_hours)
-    LOG.info("Loaded %d forecast rows and %d price labels", len(forecasts), len(labels))
-    features, offer_columns, offer_audit = build_features(forecasts, args.data_root, not args.without_offers)
-    config = candidates(offer_columns)
-    audit = {"forecast_rows": len(features), "label_rows": len(labels),
-             "forecast_issue_equals_asof": bool(features[ISSUE].eq(features[ASOF]).all()),
-             "sort_and_future_prefix_checks": "passed", "offers": offer_audit, "folds": {}}
-    rows, curves, predictions = [], [], []
+    config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
+    torch.manual_seed(config["training"]["seed"])
+    np.random.seed(config["training"]["seed"])
+    torch.set_num_threads(min(4, torch.get_num_threads()))
+    loaders, scales = make_dataloaders()
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(HERE / "config.yaml", OUTPUT_DIR / "config.yaml")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    n_features = len(scales["input_columns"])
+    model = TCNPriceForecaster(n_features, n_features, **{
+        key: value for key, value in config["model"].items() if key != "name"
+    }).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config["training"]["learning_rate"],
+                                  weight_decay=config["training"]["weight_decay"])
+    loss_fn = torch.nn.HuberLoss(delta=config["training"]["huber_delta"])
+    best_loss, best_epoch, patience = float("inf"), 0, 0
+    records = []
+    if not any(flag in sys.argv for flag in ("--export-only", "--refit-only")):
+        for epoch in range(1, config["training"]["max_epochs"] + 1):
+            losses = {}
+            for split in ("train", "valid"):
+                model.train(split == "train")
+                total = 0.0
+                for history, current, target in loaders[split]:
+                    history, current, target = (v.to(device) for v in (history, current, target))
+                    with torch.set_grad_enabled(split == "train"):
+                        loss = loss_fn(model(history, current), target)
+                        if split == "train":
+                            optimizer.zero_grad()
+                            loss.backward()
+                            optimizer.step()
+                    total += loss.item() * len(target)
+                losses[split] = total / len(loaders[split].dataset)
+            records.append({"epoch": epoch, "train_huber": losses["train"], "valid_huber": losses["valid"]})
+            print(f"epoch {epoch:03d} train {losses['train']:.4f} valid {losses['valid']:.4f}", flush=True)
+            if losses["valid"] < best_loss:
+                best_loss, best_epoch, patience = losses["valid"], epoch, 0
+                torch.save(model.state_dict(), OUTPUT_DIR / "best_model.pt")
+            else:
+                patience += 1
+                if patience >= config["training"]["early_stopping_patience"]:
+                    break
+        pd.DataFrame(records).to_csv(OUTPUT_DIR / "loss_history.csv", index=False)
+    else:
+        history = pd.read_csv(OUTPUT_DIR / "loss_history.csv")
+        best = history.loc[history["valid_huber"].idxmin()]
+        best_epoch, best_loss = int(best["epoch"]), float(best["valid_huber"])
+    model.load_state_dict(torch.load(OUTPUT_DIR / "best_model.pt", map_location=device, weights_only=True))
 
-    # Selection occurs before fitting or scoring any October candidate.
-    def run_fold(name, start, end, development):
-        valid_y = labels.loc[(labels.index >= start) & (labels.index < end)]
-        valid_x = features.loc[valid_y.index]
-        first_asof = valid_x[ASOF].min()
-        train_y = training_labels(labels, first_asof, args.label_delay_minutes)
-        train_x = features.loc[train_y.index]
-        audit["folds"][name] = {
-            "train_n": len(train_y), "valid_n": len(valid_y),
-            "train_last_target": str(train_y.index.max()), "first_asof": str(first_asof),
-            "assumed_latest_label_availability": str(train_y.index.max() + pd.Timedelta(minutes=30 + args.label_delay_minutes)),
-        }
-        risk_model = SpikeRisk().fit(train_x[FULL], train_y)
-        seasonal = fit("seasonal", config, train_x, train_y)["model"].predict(valid_x)
-        for candidate in config:
-            LOG.info("%s fitting %s (%d -> %d)", name, candidate, len(train_x), len(valid_x))
-            bundle = fit(candidate, config, train_x, train_y, (valid_x, valid_y) if development else None)
-            bundle["risk"] = risk_model
-            point, risk = predict(bundle, valid_x)
-            rows.append(score(valid_y, point, seasonal, train_y, risk).assign(model=candidate, fold=name))
-            pred = prediction_frame(valid_x, point, risk).join(valid_y)
-            predictions.append(pred.assign(model=candidate, fold=name))
-            for row in getattr(bundle["model"], "curves", []):
-                curves.append(dict(row, model=candidate, fold=name))
-
-    with threadpool_limits(limits=2):
-        for name, start, end in DEVELOPMENT:
-            run_fold(name, start, end, True)
-        dev = pd.concat(rows).groupby("model")["relative_mae"].mean().sort_values()
-        selected = dev.index[0]
-        dev.to_csv(out / "development_model_selection.csv")
-        (out / "selection.json").write_text(json.dumps({"selected": selected, "folds": ["august", "september"],
-                                                        "criterion": "Mean per-market MAE / seasonal MAE"}),
-                                           encoding="utf-8")
-        LOG.info("Development selected %s (%.4f)", selected, dev.iloc[0])
-        run_fold(*OCTOBER, development=False)
-        future = features.loc[features.index >= "2026-11-01"]
-        first_asof = future[ASOF].min()
-        train_y = training_labels(labels, first_asof, args.label_delay_minutes)
-        train_x = features.loc[train_y.index]
-        audit["folds"]["november"] = {
-            "train_n": len(train_y), "valid_n": len(future),
-            "train_last_target": str(train_y.index.max()), "first_asof": str(first_asof),
-            "assumed_latest_label_availability": str(train_y.index.max() + pd.Timedelta(minutes=30 + args.label_delay_minutes)),
-        }
-        bundle = fit(selected, config, train_x, train_y)
-        bundle.update({
-            "risk": SpikeRisk().fit(train_x[FULL], train_y), "lead_hours": args.lead_hours,
-            "uses_offers": selected == "hgb_offers",
-        })
-        point, risk = predict(bundle, future)
-        handoff = future if bundle["uses_offers"] else future.drop(columns=OFFER_PUB, errors="ignore")
-        prediction_frame(handoff, point, risk).assign(model_version=selected).to_csv(out / "november_predictions.csv")
-        joblib.dump(bundle, out / "model.joblib")
-
-    metrics = pd.concat(rows, ignore_index=True)
-    metrics.to_csv(out / "metrics_by_market.csv", index=False)
-    curves = pd.DataFrame(curves)
-    curves.to_csv(out / "training_curves.csv", index=False)
-    learning_plot(curves, out)
-    all_predictions = pd.concat(predictions)
-    all_predictions.to_csv(out / "backtest_predictions.csv")
-    october = metrics.loc[metrics.fold == OCTOBER[0]]
-    plot_metric_table(october, out / "metrics_table.png", title="October retrospective MAE by market")
-    chosen = all_predictions.loc[(all_predictions.fold == OCTOBER[0]) & (all_predictions.model == selected)]
-    for suffix, subset in [("october", chosen), ("spike_day", chosen.loc["2026-10-12"])]:
-        plot_overlay(subset.reset_index(), subset[PRED].to_numpy(), out / f"price_overlay_{suffix}.png",
-                     f"{selected} | October retrospective | {suffix}")
-
-    audit["assumed_label_release"] = f"period end plus {args.label_delay_minutes} minutes; no release field supplied"
-    audit["risk_alert_threshold"] = ALERT_THRESHOLD
-    audit["november_train_p99"] = dict(zip(TARGETS, bundle["risk"].thresholds.tolist()))
-    audit["model_inputs"] = {name: cols for name, (_, cols) in config.items()}
-    audit["versions"] = {"python": sys.version, "pandas": pd.__version__, "numpy": np.__version__,
-                         "scikit_learn": sklearn.__version__, "git_revision": git_revision(ROOT), "seed": SEED}
-    inputs = SOURCE_FILES if not args.without_offers else {k: v for k, v in SOURCE_FILES.items() if not k.startswith("offers")}
-    audit["sha256"] = {}
-    for role, source in inputs.items():
-        digest = hashlib.sha256()
-        with (args.data_root / source).open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-        audit["sha256"][role] = digest.hexdigest()
-    (out / "audit.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
-    LOG.info("Complete in %.1fs, selected=%s, wrote %d November predictions", time.perf_counter() - started,
-             selected, len(future))
+    metrics = []
+    for split in ("valid", "test"):
+        actual, predicted = predict_loader(model, loaders[split], device, scales)
+        result = pd.DataFrame({"period_sgt": loaders[split].dataset.target_periods.astype(str)})
+        for k, name in enumerate(PRICE_COLUMNS):
+            result[f"actual_{name}"] = actual[:, k]
+            result[f"predicted_{name}"] = predicted[:, k]
+            error = predicted[:, k] - actual[:, k]
+            threshold = np.percentile(scales["inverse_prices"](loaders["train"].dataset.targets.numpy())[:, k], 99)
+            peak = actual[:, k] >= threshold
+            metrics.append({"split": split, "market": name, "n": len(error),
+                            "mae_sgd_mwh": np.mean(np.abs(error)),
+                            "rmse_sgd_mwh": np.sqrt(np.mean(error**2)),
+                            "bias_sgd_mwh": np.mean(error),
+                            "train_p99_threshold": threshold, "spike_n": int(peak.sum()),
+                            "spike_mae_sgd_mwh": np.mean(np.abs(error[peak])) if peak.any() else np.nan})
+        result.to_csv(OUTPUT_DIR / f"{split}_predictions.csv", index=False)
+    pd.DataFrame(metrics).to_csv(OUTPUT_DIR / "metrics.csv", index=False)
+    predict_november(model, scales, device).to_csv(OUTPUT_DIR / "november_predictions_pre_refit.csv", index=False)
+    meta = {"best_epoch": best_epoch, "best_valid_huber": best_loss,
+            "device": str(device), "input_columns": scales["input_columns"],
+            "price_columns": PRICE_COLUMNS, "forecast_lead_hours": scales["forecast_lead_hours"],
+            "training_last_period": scales["training_last_period"],
+            "x_median": scales["x_median"].tolist(), "x_scale": scales["x_scale"].tolist(),
+            "y_median": scales["y_median"].tolist(), "y_scale": scales["y_scale"].tolist()}
+    (OUTPUT_DIR / "model_metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    if "--export-only" not in sys.argv:
+        final_model, final_scales = refit_for_november(config, scales, best_epoch, device)
+        predict_november(final_model, final_scales, device).to_csv(
+            OUTPUT_DIR / "november_predictions.csv", index=False)
+    print(f"Saved results to {OUTPUT_DIR}")
 
 
 if __name__ == "__main__":

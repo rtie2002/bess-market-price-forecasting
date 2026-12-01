@@ -24,6 +24,7 @@ venv/
 .env
 
 # Generated experiment artefacts: preserve locally, never commit.
+project_code/price_forecasting/dataset/
 project_code/**/outputs/
 project_code/**/checkpoints/
 project_code/**/runs/

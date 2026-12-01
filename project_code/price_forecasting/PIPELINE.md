@@ -1,4 +1,6 @@
-# 四市场价格预测管线
+# 四市场价格预测管线（历史方案）
+
+**当前可运行的 TCN 管线请看 [TCN_PIPELINE.md](TCN_PIPELINE.md)。** 本页记录先前的传统模型实验设计；其中部分脚本已被清理，下面的旧命令不再适用。
 
 本轮实现按交易时段提前 2 小时预测 Energy、Primary、Contingency 和 Regulation 的四个价格。每个时段同时输出四个超越训练期 P99 的概率估计。点预测供 bidding 模块使用，预警指标衡量极端事件发生的可能性。
 
@@ -16,8 +18,8 @@
 在项目根目录运行。训练机可将命令中的 `python` 换成 `& .\.venv\Scripts\python.exe`。训练输出目录应使用一个新名称。
 
 ```powershell
-python project_code/price_forecasting/train.py --output project_code/price_forecasting/outputs/pipeline_v2
-python project_code/price_forecasting/predict.py --model project_code/price_forecasting/outputs/pipeline_v2/model.joblib --output project_code/price_forecasting/outputs/pipeline_v2/november_replay.csv
+python project_code/price_forecasting/train.py --output project_code/price_forecasting/outputs/my_run
+python project_code/price_forecasting/predict.py --model project_code/price_forecasting/outputs/my_run/model.joblib --output project_code/price_forecasting/outputs/my_run/november_replay.csv
 ```
 
 ### 特征与消融

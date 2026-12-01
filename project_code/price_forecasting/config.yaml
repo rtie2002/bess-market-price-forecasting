@@ -1,0 +1,31 @@
+# TCN training and November refit settings. Run train.py to fit, backtest,
+# refit on labels available before November, and export predictions.
+# Fit preprocessing only on the training fold; all features must be available
+# at the forecast decision time (2 hours before the target period).
+
+data:
+  forecast_lead_hours: 2 # Lead time between forecast and market clearing
+  # Includes this forecast version and all earlier-issued versions (3h at 2h lead).
+  history_window_steps: 48  # 48 half-hour periods = 24 hours
+  markets: [Energy, Primary, Contingency, Regulation]
+
+model:
+  name: TCNPriceForecaster
+  # history_features and current_features come from the selected input columns.
+  # Pass their counts when constructing the model; they are not tuning values.
+  channels: 32
+  levels: 4               # causal residual blocks; dilations 1, 2, 4, 8
+  kernel_size: 3
+  dropout: 0.1
+  head_hidden: 16
+
+training:
+  seed: 42
+  batch_size: 128
+  max_epochs: 80
+  optimizer: AdamW
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  loss: HuberLoss
+  huber_delta: 1.0        # use with targets scaled on training data only
+  early_stopping_patience: 10
