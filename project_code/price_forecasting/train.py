@@ -1,5 +1,6 @@
 """Train a four-price TCN and export October and November forecasts."""
 
+import argparse
 import importlib.util
 import json
 import os
@@ -58,7 +59,8 @@ class PriceWindows(Dataset):
         return self.features[i - self.window:i], self.features[i], self.targets[i]
 
 
-def make_dataloaders(config_path: Path = HERE / "config.yaml") -> tuple[dict, dict]:
+def make_dataloaders(config_path: Path = HERE / "config.yaml",
+                     validation_start: str = "2026-09-01") -> tuple[dict, dict]:
     """Read the saved dataset and build chronological train/valid/test loaders.
 
     The wide CSV has all four forecast vintages. Only vintages issued by the
@@ -102,17 +104,17 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml") -> tuple[dict, di
         *CALENDAR_COLUMNS,
     )
 
-    # Split by target period. The first September forecast is made before
-    # September begins, so exclude late-August labels unavailable at that time.
-    september = pd.Timestamp("2026-09-01", tz="Asia/Singapore")
+    # The first validation forecast is made before its target period, so
+    # exclude training labels whose delivery ends after that decision.
+    valid_start = pd.Timestamp(validation_start, tz="Asia/Singapore")
     october = pd.Timestamp("2026-10-01", tz="Asia/Singapore")
     indices = np.arange(window, len(periods))
-    first_valid_asof = september - pd.Timedelta(hours=lead_hours)
+    first_valid_asof = valid_start - pd.Timedelta(hours=lead_hours)
     first_test_asof = october - pd.Timedelta(hours=lead_hours)
     train_idx = indices[(time.iloc[indices] + pd.Timedelta(minutes=30)) <= first_valid_asof]
     # The checkpoint used for the first October decision cannot be selected
     # with September prices whose delivery period ends after that decision.
-    valid_idx = indices[(time.iloc[indices] >= september)
+    valid_idx = indices[(time.iloc[indices] >= valid_start)
                         & ((time.iloc[indices] + pd.Timedelta(minutes=30)) <= first_test_asof)]
     test_idx = indices[time.iloc[indices] >= october]
 
@@ -168,6 +170,7 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml") -> tuple[dict, di
         "forecast_lead_hours": lead_hours,
         "history_window_steps": window,
         "training_last_period": str(time.iloc[train_idx[-1]]),
+        "validation_start": str(valid_start),
         "october_history": periods.loc[time >= pd.Timestamp("2026-10-31", tz="Asia/Singapore"), ["period_sgt", *input_columns]].tail(window).copy(),
         "x_median": x_median,
         "x_scale": x_scale,
@@ -317,11 +320,23 @@ def refit_for_november(config, backtest_scales, epochs, device):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--validation-start", default="2026-09-01",
+                        help="First validation target date in Singapore time")
+    parser.add_argument("--run-name", default="tcn_first_run",
+                        help="Results subfolder under outputs/")
+    parser.add_argument("--backtest-only", action="store_true",
+                        help="Skip the separate November refit")
+    parser.add_argument("--export-only", action="store_true")
+    parser.add_argument("--refit-only", action="store_true")
+    args = parser.parse_args()
+    global OUTPUT_DIR
+    OUTPUT_DIR = HERE / "outputs" / args.run_name
     config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     torch.manual_seed(config["training"]["seed"])
     np.random.seed(config["training"]["seed"])
     torch.set_num_threads(min(4, torch.get_num_threads()))
-    loaders, scales = make_dataloaders()
+    loaders, scales = make_dataloaders(validation_start=args.validation_start)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "config.yaml", OUTPUT_DIR / "config.yaml")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -334,7 +349,7 @@ def main():
     loss_fn = torch.nn.HuberLoss(delta=config["training"]["huber_delta"])
     best_loss, best_epoch, patience = float("inf"), 0, 0
     records = []
-    if not any(flag in sys.argv for flag in ("--export-only", "--refit-only")):
+    if not (args.export_only or args.refit_only):
         for epoch in range(1, config["training"]["max_epochs"] + 1):
             losses = {}
             for split in ("train", "valid"):
@@ -389,16 +404,17 @@ def main():
             "device": str(device), "input_columns": scales["input_columns"],
             "price_columns": PRICE_COLUMNS, "forecast_lead_hours": scales["forecast_lead_hours"],
             "training_last_period": scales["training_last_period"],
+            "validation_start": scales["validation_start"],
             "x_median": scales["x_median"].tolist(), "x_scale": scales["x_scale"].tolist(),
             "y_median": scales["y_median"].tolist(), "y_scale": scales["y_scale"].tolist()}
     (OUTPUT_DIR / "model_metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    if "--export-only" not in sys.argv:
+    if not (args.export_only or args.backtest_only):
         final_model, final_scales = refit_for_november(config, scales, best_epoch, device)
         predict_november(final_model, final_scales, device).to_csv(
             OUTPUT_DIR / "november_predictions.csv", index=False)
     # Plot in a separate Python process to avoid the local Torch/Matplotlib
     # OpenMP conflict, while keeping the Run button as a one-step workflow.
-    subprocess.run([sys.executable, str(HERE / "plot_results.py")], check=True)
+    subprocess.run([sys.executable, str(HERE / "plot_results.py"), str(OUTPUT_DIR)], check=True)
     print(f"Saved results to {OUTPUT_DIR}")
 
 

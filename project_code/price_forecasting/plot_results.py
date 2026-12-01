@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from pathlib import Path
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -12,7 +13,7 @@ import pandas as pd
 from dataset_preprocessing import PRICE_COLUMNS
 
 
-OUT = Path(__file__).resolve().parent / "outputs" / "tcn_first_run"
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "outputs" / "tcn_first_run"
 NAMES = ("energy", "primary", "contingency", "regulation")
 
 
