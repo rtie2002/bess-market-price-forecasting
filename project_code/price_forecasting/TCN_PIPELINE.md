@@ -4,12 +4,10 @@ Run from the BESS project root:
 
 ```powershell
 python -m pip install -r requirements.txt
-python project_code/price_forecasting/dataset_preprocessing.py
 python project_code/price_forecasting/train.py
-python project_code/price_forecasting/plot_results.py
 ```
 
-The first command trains a TCN on July–August 2026, chooses the checkpoint with the lowest September transformed-price Huber loss available by the first October decision, evaluates that unchanged checkpoint on October, and refits a **separate** November model using labels available by the first November two-hour decision. It exports CSVs and checkpoints to `outputs/tcn_first_run/`. The second command renders PNGs in a separate process because this Windows Python environment has conflicting OpenMP copies when PyTorch and Matplotlib are used in one process.
+Install the dependencies once. Then run `train.py` directly or click Run in VS Code. It creates the wide training CSV if needed, trains a TCN on July–August 2026, chooses the checkpoint with the lowest September transformed-price Huber loss available by the first October decision, evaluates that unchanged checkpoint on October, and refits a **separate** November model using labels available by the first November two-hour decision. It exports CSVs and checkpoints to `outputs/tcn_first_run/` and renders PNGs through `plot_results.py` in a separate process to avoid the Windows PyTorch/Matplotlib OpenMP conflict.
 
 `train.py --export-only` reloads the saved July–August checkpoint and re-exports the backtest without retraining. `train.py --refit-only` additionally retrains the separate November model without rerunning the backtest fit. These flags require an existing checkpoint and loss history.
 

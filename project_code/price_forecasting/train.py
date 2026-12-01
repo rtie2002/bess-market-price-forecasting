@@ -2,9 +2,21 @@
 
 import importlib.util
 import json
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+# VS Code can run this file with .venv even while its terminal says (nilm).
+# In that case, restart in the Python from the active Conda environment before
+# importing PyTorch. The restarted process does not enter this branch again.
+conda_prefix = os.environ.get("CONDA_PREFIX")
+if conda_prefix and ".venv" in Path(sys.executable).parts:
+    conda_python = Path(conda_prefix) / "python.exe"
+    if conda_python.is_file() and conda_python.resolve() != Path(sys.executable).resolve():
+        print(f"Using active Conda interpreter: {conda_python}", flush=True)
+        raise SystemExit(subprocess.call([str(conda_python), *sys.argv]))
 
 import numpy as np
 import pandas as pd
@@ -12,7 +24,8 @@ import torch
 import yaml
 from torch.utils.data import DataLoader, Dataset
 
-from dataset_preprocessing import CALENDAR_COLUMNS, LEADS, PRICE_COLUMNS, lead_tag
+from dataset_preprocessing import (CALENDAR_COLUMNS, DATASET_DIR, LEADS,
+                                   PRICE_COLUMNS, build_wide_training_dataset, lead_tag)
 
 
 HERE = Path(__file__).resolve().parent
@@ -57,6 +70,10 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml") -> tuple[dict, di
     if lead_hours not in LEADS:
         raise ValueError(f"Choose a forecast lead from {LEADS}")
 
+    if not WIDE_CSV.is_file():
+        DATASET_DIR.mkdir(parents=True, exist_ok=True)
+        build_wide_training_dataset().to_csv(WIDE_CSV, index=False)
+        print(f"Created {WIDE_CSV}", flush=True)
     periods = pd.read_csv(WIDE_CSV)
     if tuple(periods.columns[-4:]) != PRICE_COLUMNS:
         raise ValueError("The saved CSV must end with the four price labels")
@@ -379,6 +396,9 @@ def main():
         final_model, final_scales = refit_for_november(config, scales, best_epoch, device)
         predict_november(final_model, final_scales, device).to_csv(
             OUTPUT_DIR / "november_predictions.csv", index=False)
+    # Plot in a separate Python process to avoid the local Torch/Matplotlib
+    # OpenMP conflict, while keeping the Run button as a one-step workflow.
+    subprocess.run([sys.executable, str(HERE / "plot_results.py")], check=True)
     print(f"Saved results to {OUTPUT_DIR}")
 
 
