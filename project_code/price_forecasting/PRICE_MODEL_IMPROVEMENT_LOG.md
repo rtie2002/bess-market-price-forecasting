@@ -1,0 +1,65 @@
+# Four-price model improvement log — 2026-12-02
+
+## Protocol and what is being tested
+
+- Decision: two hours before each 30-minute target period. Inputs are only the 3 h and 2 h pre-dispatch forecast versions, forecast net demand, and calendar fields. The 1 h and 0.5 h versions, actual load/solar, realized capacity margin, and realized prices are excluded from prediction inputs.
+- Baseline: the existing four-head TCN in `outputs/split_2p5m_0p5m/`. Training labels end on 15 September at 21:30 SGT, validation is 16–30 September (last labels are cut off before the first October decision), and October is the retrospective test month.
+- This is **exploratory retrospective work**. October has already been inspected during several model-development turns. The October gains below therefore are not a fresh independent estimate of generalization. November has no labels, so no November MAE can be reported.
+- All MAEs below are in S$/MWh equivalent. Market order is Energy / Primary / Contingency / Regulation.
+
+## Experiments
+
+| Candidate | 9月验证 MAE | 10月 MAE | Interpretation |
+| --- | --- | --- | --- |
+| Existing TCN | 15.89 / 0.17 / 0.37 / 0.57 | 29.19 / 13.11 / 16.23 / 16.73 | Baseline retained. |
+| TCN + forecast net demand plus known outage feature | 16.22 / 0.17 / 0.37 / 0.54 | 30.20 / 13.13 / 16.27 / 16.77 | Rejected: no consistent improvement. Original run: `tcn_stress_feature_2p5m`. |
+| TCN + 5× loss weight when training Primary >100 | 18.76 / 0.19 / 0.44 / 0.65 | 32.40 / 13.12 / 16.27 / 16.82 | Rejected: transformed Huber loss still learns the ordinary regime; validation and Energy worsen. Original run: `tcn_severe_weight5_2p5m`. |
+| Separate histogram gradient boosting regressors, same current X, transformed y | 15.07 / 0.22 / 0.44 / 0.65 | 31.12 / 13.10 / 16.22 / 16.74 | Rejected: validation Energy improves, October does not. Fixed 200 iterations, 15 leaves, leaf minimum 20, learning rate 0.05. |
+| Multi-output Extra Trees, raw prices | 15.76 / 1.05 / 1.25 / 1.43 | 30.96 / 10.28 / 13.49 / 14.08 | October reserve prices improve, but ordinary validation reserve prices worsen. Fixed 300 trees, min leaf 2, 0.8 feature fraction. Not selected. |
+| Multi-output random forest, raw prices | 14.86 / 1.28 / 1.47 / 1.65 | 32.49 / 12.14 / 15.33 / 15.91 | Worse October than Extra Trees and worse validation reserves than TCN. Fixed 300 trees, min leaf 5. Not selected. |
+| **TCN + predicted capacity-margin expert** | **15.89 / 0.17 / 0.37 / 0.57** | **29.19 / 5.16 / 8.34 / 8.92** | Promising October result; no September degradation. It misses smaller held-out events, so keep as an experimental second stage rather than a proven final model. |
+
+The two failed TCN trials are archived in their output folders. Their optional modifications were removed from `train.py` to keep the main training code simple. The classical-model checks above were one-off diagnostics; only the capacity-margin candidate has a saved, rerunnable pipeline.
+
+## Capacity-margin model: exact mechanism
+
+1. The training price CSV also contains `raw_capacity_margin_mw`. In the training fold, all six periods with a negative realized margin have Primary price 750; ordinary periods have positive realized margin. This margin is a **post-clearing outcome**, so it cannot be inserted into the price model's X for October or November.
+2. Fit a Ridge regression (`alpha=10`) from the same 12 **pre-decision** TCN input features to realized margin, using **training-fold rows only**. The target margin is supervised training information, never an inference input.
+3. For validation/October, predict margin from available X. If predicted margin is below 0 MW, replace the three reserve-price forecasts with each market's median price among the six negative-margin training rows. Energy remains the TCN output. The 0 MW threshold has physical meaning and was not optimized on October.
+4. For November, refit the Ridge model and the reserve expert on labels available by the first November decision, using the same cutoff as the TCN refit. Predict margin from November pre-dispatch X. The November output contains four adjusted prices, predicted margin, and an activation flag.
+
+This is a simple two-stage auxiliary-target experiment inspired by the staged forecasting principle in [Luo & Weng (2019), *Applied Energy*](https://doi.org/10.1016/j.apenergy.2019.03.129). It is **our own capacity-margin adaptation**, not a reproduction of that paper. The price/time validation principles follow [Lago et al. (2021), *Applied Energy*](https://doi.org/10.1016/j.apenergy.2021.116983).
+
+## Results and limits
+
+| Split | Predicted negative-margin periods | True negative-margin periods caught | False activations | Predicted-margin MAE |
+| --- | ---: | ---: | ---: | ---: |
+| 16–30 Sep validation | 0 | 0 of 0 | 0 | 95.4 MW |
+| October | 22 | 19 of 26 | 3 | 88.9 MW |
+
+With the **correct training-only P99** spike definition, October spike MAE changes from TCN to the margin expert: Energy 634.16→634.16, Primary 493.98→133.56, Contingency 639.26→261.62, Regulation 652.17→277.81. The October daily plot shows the expert misses the early 12 October spikes and does not infer the higher 1000/1200 reserve-price levels because those levels had not appeared in its fitting period.
+
+Additional forward-event check: training before 28 July, the Ridge sign rule detected **0/3** July 28 negative-margin periods; training before 4 September, it detected **0/1** September 4 period. For October 12–13 it detected **19/26**, with 3 false activations. This model learns the extreme October supply shortfall better than mild historical events; event sensitivity is not yet reliable.
+
+The November refit has **0 activations across 1,440 periods** (minimum predicted margin 87.43 MW), so its four November point prices currently equal the existing TCN refit prices. The added predicted-margin column can still be inspected, but there is no demonstrated November price improvement. The October result must not be presented as proof that November spike prices are solved.
+
+## Evaluation correction and leakage audit
+
+`PriceWindows` stores all aligned y rows internally but samples only the requested indices. An older metrics line computed the training P99 from that **entire storage array**, inadvertently including validation/October labels in the *reported spike threshold*. This did **not** enter model fitting, checkpoint selection, or price predictions; overall MAE and RMSE were unaffected. `train.py` now computes P99 from `train_dataset.indices` only, and the existing TCN metrics were re-exported with `--export-only --backtest-only`. For example, the Primary threshold changed from 6.27 to 6.12, and October spike count from 34 to 39. Avoid comparing old and corrected spike MAEs directly.
+
+The new margin model uses realized margin only in fitting and retrospective scoring. Its validation, October, and November input arrays contain forecast features only. The first November decision still depends on an assumption that a price/margin outcome is available after its half-hour period ends; the source CSV has no publication timestamp. More importantly, repeated October analysis creates **research-selection bias** even without direct feature leakage. A future unseen labeled month or a competition evaluation is required for a reliable performance claim.
+
+## Reproduce and inspect
+
+From the BESS project root in the environment with PyTorch and scikit-learn:
+
+```powershell
+python project_code/price_forecasting/train.py --validation-start 2026-09-16 --run-name split_2p5m_0p5m
+python project_code/price_forecasting/margin_expert.py
+```
+
+If the TCN checkpoint already exists, rerun just the margin expert. Its outputs are under `project_code/price_forecasting/outputs/margin_expert_2p5m/`: `metrics.csv`, aligned validation/October prediction CSVs, `november_predictions.csv`, settings JSON files, and `waveforms/` with overall, spike-day, and spike-week plots. The 31 daily and five weekly **TCN baseline** plots remain under `outputs/split_2p5m_0p5m/waveforms/`.
+
+## Next research step
+
+The data contain only six negative-margin training periods across three events. Before adding another neural architecture, acquire more *genuinely available* scarcity episodes or a verified supply-capacity forecast. Then evaluate the margin gate and price expert with rolling origin, event-held-out folds, false alarms, and the bidding team's revenue metric. Changing the four-price TCN loss alone cannot provide missing examples of the 1000/1200 reserve-price regime.

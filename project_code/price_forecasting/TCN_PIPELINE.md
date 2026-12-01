@@ -15,6 +15,8 @@ To compare training/validation durations with October fixed as the test set, use
 
 For the separate severe reserve-price warning experiment and its November risk-score output, see [SCARCITY_DETECTOR_EXPERIMENT.md](SCARCITY_DETECTOR_EXPERIMENT.md). Its warnings do not modify the four TCN price forecasts.
 
+For the **price-changing** capacity-margin second stage, run `python project_code/price_forecasting/margin_expert.py` after the `split_2p5m_0p5m` TCN run. It saves adjusted four-price predictions, metrics, and spike plots to `outputs/margin_expert_2p5m/`. See [PRICE_MODEL_IMPROVEMENT_LOG.md](PRICE_MODEL_IMPROVEMENT_LOG.md) for exact results, forward-event failures, and the November outcome.
+
 ## Inputs and targets
 
 Each sample uses 48 previous half-hour **forecast-feature** rows plus the target period's known forecast features. At a two-hour decision lead, it uses only the 3-hour and 2-hour forecast versions. Inputs are load and solar forecasts, known outage MW, derived forecast net demand, and calendar features. No realized load, realized solar, price label, or future-issued 1-hour/0.5-hour forecast enters X. The model has a causal TCN history encoder and four separate price heads.
@@ -36,3 +38,5 @@ Inputs are scaled using training-period median/IQR, except zero-IQR outage input
 | `waveforms/weekly/`, `waveforms/daily/` | One actual-versus-predicted plot per calendar week (Monday–Sunday) and day. The first and last October weeks are partial. |
 
 The October backtest is retrospective: the code loads October rows from the official training forecast file and predicts without using October prices as inputs. Its prices are used **only** for metrics. The first October decision is 2026-09-30 22:00 SGT, so the final four September price labels are excluded from checkpoint selection. The first November decision is 2026-10-31 22:00 SGT. For the separate final refit, the code assumes a clearing price becomes available after its 30-minute delivery period; thus it excludes October 31 periods after 21:30. The source price file does not provide a publication timestamp, so this assumption needs confirmation before operational deployment.
+
+Spike thresholds in `metrics.csv` are the 99th percentile of **training-target rows only**. The 2026-12-02 metrics re-export fixes an earlier reporting error that used the full internal target storage array. Price predictions and overall MAE were unchanged by this correction.

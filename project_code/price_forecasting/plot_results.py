@@ -23,8 +23,12 @@ def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> No
     for ax, market, price_column in zip(axes, NAMES, PRICE_COLUMNS):
         ax.plot(frame["period_sgt"], frame[f"actual_{price_column}"],
                 lw=1.2, label="Actual")
+        baseline_column = f"baseline_{price_column}"
+        if baseline_column in frame:
+            ax.plot(frame["period_sgt"], frame[baseline_column],
+                    lw=1.0, ls="--", color="tab:gray", label="TCN baseline")
         ax.plot(frame["period_sgt"], frame[f"predicted_{price_column}"],
-                lw=1.2, label="Predicted")
+                lw=1.2, label="Margin expert" if baseline_column in frame else "Predicted")
         ax.set_ylabel(f"{market.title()}\nS$/MWh")
         ax.grid(alpha=0.25)
         ax.legend(loc="upper right", ncol=2)
@@ -58,7 +62,7 @@ def main() -> None:
                      bbox=[0, 0, 1, 0.82], cellLoc="center")
     table.auto_set_font_size(False)
     table.set_fontsize(11)
-    ax.set_title("October backtest | S$/MWh | spikes above July–August P99", pad=3)
+    ax.set_title("October backtest | S$/MWh | spikes above training P99", pad=3)
     fig.savefig(OUT / "october_metrics_table.png", dpi=170, bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
 
@@ -97,5 +101,22 @@ def main() -> None:
         (OUT / old_name).unlink(missing_ok=True)
 
 
+def plot_margin_expert() -> None:
+    frame = pd.read_csv(OUT / "test_predictions.csv")
+    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
+    waveforms = OUT / "waveforms"
+    waveforms.mkdir(parents=True, exist_ok=True)
+    plot_waveform(frame, waveforms / "overall.png", "October | TCN versus capacity-margin expert", "overall")
+    event_day = frame.loc[frame["period_sgt"].dt.date == pd.Timestamp("2026-10-12").date()]
+    plot_waveform(event_day, waveforms / "2026-10-12.png", "October 12 | price spike", "daily")
+    event_week = frame.loc[(frame["period_sgt"] >= pd.Timestamp("2026-10-12", tz="Asia/Singapore"))
+                           & (frame["period_sgt"] < pd.Timestamp("2026-10-19", tz="Asia/Singapore"))]
+    plot_waveform(event_week, waveforms / "2026-10-12_to_2026-10-18.png",
+                  "October 12–18 | TCN versus capacity-margin expert", "weekly")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 2 and sys.argv[2] == "margin_expert":
+        plot_margin_expert()
+    else:
+        main()

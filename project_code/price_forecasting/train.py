@@ -381,6 +381,12 @@ def main():
         best_epoch, best_loss = int(best["epoch"]), float(best["valid_huber"])
     model.load_state_dict(torch.load(OUTPUT_DIR / "best_model.pt", map_location=device, weights_only=True))
 
+    train_dataset = loaders["train"].dataset
+    # Dataset storage contains all dates; select only training indices here.
+    train_prices = scales["inverse_prices"](
+        train_dataset.targets[train_dataset.indices].numpy()
+    )
+    spike_thresholds = np.percentile(train_prices, 99, axis=0)
     metrics = []
     for split in ("valid", "test"):
         actual, predicted = predict_loader(model, loaders[split], device, scales)
@@ -389,7 +395,7 @@ def main():
             result[f"actual_{name}"] = actual[:, k]
             result[f"predicted_{name}"] = predicted[:, k]
             error = predicted[:, k] - actual[:, k]
-            threshold = np.percentile(scales["inverse_prices"](loaders["train"].dataset.targets.numpy())[:, k], 99)
+            threshold = spike_thresholds[k]
             peak = actual[:, k] >= threshold
             metrics.append({"split": split, "market": name, "n": len(error),
                             "mae_sgd_mwh": np.mean(np.abs(error)),
