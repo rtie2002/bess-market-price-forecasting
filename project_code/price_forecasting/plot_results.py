@@ -8,11 +8,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import pandas as pd
+import yaml
 
 from dataset_preprocessing import PRICE_COLUMNS
 
 
-OUT = Path(__file__).resolve().parent / "outputs" / "tcn_first_run"
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "outputs" / yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))["run_name"]
 NAMES = ("energy", "primary", "contingency", "regulation")
 
 

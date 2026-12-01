@@ -31,7 +31,7 @@ from dataset_preprocessing import (CALENDAR_COLUMNS, DATASET_DIR, LEADS,
 HERE = Path(__file__).resolve().parent
 WIDE_CSV = HERE / "dataset" / "training_forecasts_wide_with_prices.csv"
 NOVEMBER_CSV = HERE.parents[1] / "Phase_1_Competition_Test_Dataset" / "november_pre_dispatch_forecasts.csv"
-OUTPUT_DIR = HERE / "outputs" / "tcn_first_run"
+OUTPUT_DIR = HERE / "outputs" / yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))["run_name"]
 
 spec = importlib.util.spec_from_file_location("tcn_model", HERE / "model.py" / "tcn.py")
 tcn_model = importlib.util.module_from_spec(spec)

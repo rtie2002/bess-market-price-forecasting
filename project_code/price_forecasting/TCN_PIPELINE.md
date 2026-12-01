@@ -7,7 +7,9 @@ python -m pip install -r requirements.txt
 python project_code/price_forecasting/train.py
 ```
 
-Install the dependencies once. Then run `train.py` directly or click Run in VS Code. It creates the wide training CSV if needed, trains a TCN on July–August 2026, chooses the checkpoint with the lowest September transformed-price Huber loss available by the first October decision, evaluates that unchanged checkpoint on October, and refits a **separate** November model using labels available by the first November two-hour decision. It exports CSVs and checkpoints to `outputs/tcn_first_run/` and renders PNGs through `plot_results.py` in a separate process to avoid the Windows PyTorch/Matplotlib OpenMP conflict.
+Install the dependencies once. Then run `train.py` directly or click Run in VS Code. It creates the wide training CSV if needed, trains a TCN on July–August 2026, chooses the checkpoint with the lowest September transformed-price Huber loss available by the first October decision, evaluates that unchanged checkpoint on October, and refits a **separate** November model using labels available by the first November two-hour decision. It exports CSVs and checkpoints to the `outputs/` subfolder named by `run_name` in `config.yaml` and renders PNGs through `plot_results.py` in a separate process to avoid the Windows PyTorch/Matplotlib OpenMP conflict.
+
+The current configuration enables BatchNorm1d after both convolutions in each residual block and saves this ablation to `outputs/tcn_batch_norm/`. The original model remains in `outputs/tcn_first_run/`. This is an architecture experiment; it needs a fresh training run, and improvement must be judged on the same October metrics, especially spike MAE. Batch normalization has not been shown to improve this dataset yet.
 
 `train.py --export-only` reloads the saved July–August checkpoint and re-exports the backtest without retraining. `train.py --refit-only` additionally retrains the separate November model without rerunning the backtest fit. These flags require an existing checkpoint and loss history.
 

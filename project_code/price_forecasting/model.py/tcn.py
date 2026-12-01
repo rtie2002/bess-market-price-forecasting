@@ -13,13 +13,16 @@ class CausalBlock(nn.Module):
     """Two dilated causal convolutions with a residual connection."""
 
     def __init__(self, in_channels: int, out_channels: int, dilation: int,
-                 kernel_size: int = 3, dropout: float = 0.1) -> None:
+                 kernel_size: int = 3, dropout: float = 0.1,
+                 use_batch_norm: bool = False) -> None:
         super().__init__()
         left_padding = (kernel_size - 1) * dilation
         self.conv1 = nn.Conv1d(in_channels, out_channels, kernel_size,
                                dilation=dilation)
         self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size,
                                dilation=dilation)
+        self.norm1 = nn.BatchNorm1d(out_channels) if use_batch_norm else nn.Identity()
+        self.norm2 = nn.BatchNorm1d(out_channels) if use_batch_norm else nn.Identity()
         self.pad = nn.ConstantPad1d((left_padding, 0), 0.0)
         self.activation = nn.ReLU()
         self.dropout = nn.Dropout(dropout)
@@ -28,8 +31,8 @@ class CausalBlock(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         residual = self.skip(x)
-        x = self.dropout(self.activation(self.conv1(self.pad(x))))
-        x = self.dropout(self.activation(self.conv2(self.pad(x))))
+        x = self.dropout(self.activation(self.norm1(self.conv1(self.pad(x)))))
+        x = self.dropout(self.activation(self.norm2(self.conv2(self.pad(x)))))
         return self.activation(x + residual)
 
 
@@ -46,7 +49,7 @@ class TCNPriceForecaster(nn.Module):
     def __init__(self, history_features: int, current_features: int,
                  channels: int = 32, levels: int = 4,
                  kernel_size: int = 3, dropout: float = 0.1,
-                 head_hidden: int = 16) -> None:
+                 head_hidden: int = 16, use_batch_norm: bool = False) -> None:
         super().__init__()
         blocks = []
         for level in range(levels):
@@ -54,6 +57,7 @@ class TCNPriceForecaster(nn.Module):
                 history_features if level == 0 else channels,
                 channels, dilation=2 ** level,
                 kernel_size=kernel_size, dropout=dropout,
+                use_batch_norm=use_batch_norm,
             ))
         self.tcn = nn.Sequential(*blocks)
 
