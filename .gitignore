@@ -34,3 +34,4 @@ project_code/**/reports/
 *.ckpt
 *.joblib
 *.pkl
+/literature review
