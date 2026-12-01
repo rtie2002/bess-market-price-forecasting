@@ -13,6 +13,8 @@ Install the dependencies once. Then run `train.py` directly or click Run in VS C
 
 To compare training/validation durations with October fixed as the test set, use `--validation-start YYYY-MM-DD --run-name NAME --backtest-only`. The 2-month versus 2.5-month experiment and its measured results are in [SPLIT_EXPERIMENT.md](SPLIT_EXPERIMENT.md). Use a distinct run name to preserve existing checkpoints and plots.
 
+For the separate severe reserve-price warning experiment and its November risk-score output, see [SCARCITY_DETECTOR_EXPERIMENT.md](SCARCITY_DETECTOR_EXPERIMENT.md). Its warnings do not modify the four TCN price forecasts.
+
 ## Inputs and targets
 
 Each sample uses 48 previous half-hour **forecast-feature** rows plus the target period's known forecast features. At a two-hour decision lead, it uses only the 3-hour and 2-hour forecast versions. Inputs are load and solar forecasts, known outage MW, derived forecast net demand, and calendar features. No realized load, realized solar, price label, or future-issued 1-hour/0.5-hour forecast enters X. The model has a causal TCN history encoder and four separate price heads.
