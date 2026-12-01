@@ -14,7 +14,7 @@ model:
   # history_features and current_features come from the selected input columns.
   # Pass their counts when constructing the model; they are not tuning values.
   channels: 32
-  levels: 4               # causal residual blocks; dilations 1, 2, 4, 8
+  levels: 5               # causal residual blocks; dilations 1, 2, 4, 8
   kernel_size: 3
   dropout: 0.1
   head_hidden: 16
