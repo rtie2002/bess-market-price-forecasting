@@ -14,14 +14,14 @@ model:
   # history_features and current_features come from the selected input columns.
   # Pass their counts when constructing the model; they are not tuning values.
   channels: 32
-  levels: 5               # causal residual blocks; dilations 1, 2, 4, 8
+  levels: 4               # causal residual blocks; dilations 1, 2, 4, 8
   kernel_size: 3
   dropout: 0.1
   head_hidden: 16
 
 training:
   seed: 42
-  batch_size: 128
+  batch_size: 64
   max_epochs: 80
   optimizer: AdamW
   learning_rate: 0.001
