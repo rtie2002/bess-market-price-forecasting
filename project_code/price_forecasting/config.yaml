@@ -3,7 +3,7 @@
 # Fit preprocessing only on the training fold; all features must be available
 # at the forecast decision time (2 hours before the target period).
 
-run_name: tcn_first_run  # Original TCN baseline; change this for new experiments.
+run_name: tcn_batch_norm  # Keep this run separate from the original TCN baseline.
 
 data:
   forecast_lead_hours: 2 # Lead time between forecast and market clearing
@@ -19,7 +19,7 @@ model:
   levels: 4               # causal residual blocks; dilations 1, 2, 4, 8
   kernel_size: 3
   dropout: 0.1
-  use_batch_norm: false   # The BatchNorm ablation performed worse; keep it optional.
+  use_batch_norm: true    # Conv1d -> BatchNorm1d -> ReLU in each causal block.
   head_hidden: 16
 
 training:
