@@ -57,9 +57,15 @@ Read [`EXPERIMENT_PLAN.md`](project_code/price_forecasting/EXPERIMENT_PLAN.md) b
 1. Use a fixed, auditable prediction time: initially `lead_hours = 2.0`.
 2. Keep every input limited to information published by the prediction time.
 3. Select models with 7→8 and 7–8→9 month development backtests.
-4. Hold October out as the final local test period.
-5. After model selection, refit on July–October and generate the 1,440 November predictions.
+4. Report October as a retrospective comparison. Earlier experiments already inspected this month.
+5. Refit on labels available by the first November decision and generate 1,440 four-market predictions.
 
 ## Status
 
-The repository contains the data explorer, data documentation, literature guide, experiment protocol, and the first executable baseline runner. Model outputs are written to `project_code/price_forecasting/outputs/` and stay local.
+The active forecasting pipeline is documented in [PIPELINE.md](project_code/price_forecasting/PIPELINE.md). Earlier runners remain available to reproduce the first two experiments.
+
+```powershell
+python project_code/price_forecasting/train.py --output project_code/price_forecasting/outputs/pipeline_v2
+```
+
+The run writes the model, four-market metrics, leakage audit, charts and November forecasts to the output directory. See the [experiment log](project_code/price_forecasting/EXPERIMENT_LOG.md) for measured results.

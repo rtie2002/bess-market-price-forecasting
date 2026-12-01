@@ -303,19 +303,20 @@ def fit_fold(name: str, train: pd.DataFrame, test: pd.DataFrame) -> tuple[pd.Dat
     return metrics, predicted, artifact
 
 
-def plot_metric_table(metrics: pd.DataFrame, path: Path) -> None:
+def plot_metric_table(metrics: pd.DataFrame, path: Path, title: str = "October held-out MAE by market") -> None:
     table = metrics.pivot(index="model", columns="market", values="mae").reindex(columns=TARGET_LABELS)
     skills = metrics.pivot(index="model", columns="market", values="skill_vs_seasonal").reindex(columns=TARGET_LABELS)
     labels = [[f"{table.loc[row, col]:.2f}\n({skills.loc[row, col]:+.1%})" for col in table.columns] for row in table.index]
     fig, ax = plt.subplots(figsize=(11, 2.3 + 0.55 * len(table)))
-    image = ax.imshow(table.to_numpy(), cmap="YlGnBu")
+    colors = skills.to_numpy()
+    image = ax.imshow(colors, cmap="RdYlGn", vmin=-1, vmax=1)
     ax.set_xticks(range(len(table.columns)), table.columns)
     ax.set_yticks(range(len(table.index)), table.index)
-    ax.set_title("October held-out MAE by market\nCell: MAE (skill vs seasonal median)")
+    ax.set_title(f"{title}\nCell: MAE (skill vs seasonal median)")
     for i, row in enumerate(labels):
         for j, label in enumerate(row):
             ax.text(j, i, label, ha="center", va="center", fontsize=9)
-    fig.colorbar(image, ax=ax, label="MAE in each market's native price unit")
+    fig.colorbar(image, ax=ax, label="Skill vs seasonal median (color clipped to ±100%)")
     fig.tight_layout()
     fig.savefig(path, dpi=180)
     plt.close(fig)
@@ -328,7 +329,7 @@ def plot_overlay(frame: pd.DataFrame, prediction: np.ndarray, path: Path, title:
         axis.plot(frame["target_period_sgt"], frame[target], color="#111827", linewidth=1.3, label="Actual")
         axis.plot(frame["target_period_sgt"], prediction[:, index], color=TARGET_COLORS[index], linewidth=1.0, label="Prediction")
         axis.set_title(TARGET_LABELS[index])
-        axis.set_ylabel("S$/MWh equiv.")
+        axis.set_ylabel("S$/MWh" if index == 0 else "S$/MWh equiv.")
         axis.grid(alpha=0.25)
         axis.legend(loc="upper left", fontsize=8)
     fig.suptitle(title)
