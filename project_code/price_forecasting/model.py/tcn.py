@@ -38,7 +38,8 @@ class TCNPriceForecaster(nn.Module):
 
     ``history``: [batch, window, history_features], oldest step first.
     ``current``: [batch, current_features], known target-period forecasts.
-    Output: [batch, 4], one point forecast per market in that order.
+    Default output: [batch, 4], one point forecast per market in that order.
+    ``n_outputs=1`` reuses the encoder for a scalar auxiliary target.
     """
 
     MARKETS = ("Energy", "Primary", "Contingency", "Regulation")
@@ -46,7 +47,7 @@ class TCNPriceForecaster(nn.Module):
     def __init__(self, history_features: int, current_features: int,
                  channels: int = 32, levels: int = 4,
                  kernel_size: int = 3, dropout: float = 0.1,
-                 head_hidden: int = 16) -> None:
+                 head_hidden: int = 16, n_outputs: int = 4) -> None:
         super().__init__()
         blocks = []
         for level in range(levels):
@@ -64,7 +65,7 @@ class TCNPriceForecaster(nn.Module):
                 nn.ReLU(),
                 nn.Linear(head_hidden, 1),
             )
-            for _ in self.MARKETS
+            for _ in range(n_outputs)
         ])
 
     def forward(self, history: torch.Tensor,

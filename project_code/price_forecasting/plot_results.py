@@ -102,6 +102,40 @@ def main() -> None:
 
 
 def plot_margin_expert() -> None:
+    metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test'")
+    rows = []
+    for market in PRICE_COLUMNS:
+        pair = metrics.loc[metrics["market"] == market].set_index("method")
+        rows.append([market.split("_")[0].title(),
+                     f"{pair.loc['TCN', 'mae_sgd_mwh']:.2f}",
+                     f"{pair.loc['TCN_plus_margin', 'mae_sgd_mwh']:.2f}",
+                     f"{pair.loc['TCN_plus_margin', 'spike_mae_sgd_mwh']:.2f}"])
+    fig, ax = plt.subplots(figsize=(9, 2.2))
+    ax.axis("off")
+    table = ax.table(cellText=rows,
+                     colLabels=["Market", "TCN MAE", "Margin expert MAE", "Expert spike MAE"],
+                     bbox=[0, 0, 1, 0.8], cellLoc="center")
+    table.auto_set_font_size(False)
+    table.set_fontsize(10)
+    ax.set_title("October backtest | S$/MWh | training P99 spikes", pad=3)
+    fig.savefig(OUT / "october_metrics_comparison.png", dpi=170,
+                bbox_inches="tight", pad_inches=0.06)
+    plt.close(fig)
+
+    loss_path = OUT / "margin_tcn_loss.csv"
+    if loss_path.exists():
+        loss = pd.read_csv(loss_path)
+        fig, ax = plt.subplots(figsize=(9, 4))
+        ax.plot(loss.epoch, loss.train_huber, label="Training")
+        ax.plot(loss.epoch, loss.valid_huber, label="September validation")
+        ax.set(xlabel="Epoch", ylabel="Huber loss (scaled capacity margin)",
+               title="Capacity-margin TCN learning curve")
+        ax.grid(alpha=0.2)
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(OUT / "margin_tcn_loss.png", dpi=170)
+        plt.close(fig)
+
     frame = pd.read_csv(OUT / "test_predictions.csv")
     frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
     waveforms = OUT / "waveforms"

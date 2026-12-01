@@ -1,4 +1,4 @@
-"""Two-stage reserve-price experiment using a predicted capacity margin.
+"""Two-stage four-price experiment using a predicted capacity margin.
 
 Run after ``train.py`` has produced the TCN baseline. Actual capacity margin
 is used only as a training target and for retrospective evaluation; every
@@ -14,13 +14,111 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
+import torch
+import torch.nn.functional as F
+import yaml
+from torch.utils.data import DataLoader, Dataset
 
 from dataset_preprocessing import PRICE_COLUMNS, lead_tag
-from train import HERE, WIDE_CSV, make_dataloaders, make_november_inputs
+from train import (HERE, WIDE_CSV, PriceWindows, TCNPriceForecaster,
+                   make_dataloaders, make_november_inputs)
 
 
 MARGIN_CSV = (HERE.parents[1] / "(Part 1) Phase_1_Competition_Training_Datasets"
               / "training_market_clearing_prices.csv")
+
+
+class MarginWindows(Dataset):
+    """Reuse the price model's causal X window with a margin target."""
+
+    def __init__(self, price_windows: PriceWindows, margin_scaled: np.ndarray):
+        self.price_windows = price_windows
+        self.margin_scaled = margin_scaled
+
+    def __len__(self) -> int:
+        return len(self.price_windows)
+
+    def __getitem__(self, item: int):
+        history, current, _ = self.price_windows[item]
+        index = self.price_windows.indices[item]
+        return history, current, torch.tensor([self.margin_scaled[index]], dtype=torch.float32)
+
+
+def fit_margin_tcn(train: PriceWindows, margin: np.ndarray,
+                   valid: PriceWindows | None, out_dir: Path,
+                   epochs: int | None = None):
+    """Train one margin head; select an epoch using validation margin loss."""
+    config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
+    torch.manual_seed(config["training"]["seed"])
+    torch.set_num_threads(min(4, torch.get_num_threads()))
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    center = float(np.median(margin[train.indices]))
+    width = float(np.percentile(margin[train.indices], 75) - np.percentile(margin[train.indices], 25))
+    if width == 0:
+        width = 1.0
+    scaled = (margin - center) / width
+    n_features = train.features.shape[1]
+    model = TCNPriceForecaster(n_features, n_features, n_outputs=1, **{
+        key: value for key, value in config["model"].items() if key != "name"
+    }).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config["training"]["learning_rate"],
+                                  weight_decay=config["training"]["weight_decay"])
+    max_epochs = epochs or config["training"]["max_epochs"]
+    best_loss, best_epoch, patience = float("inf"), 0, 0
+    records = []
+    for epoch in range(1, max_epochs + 1):
+        losses = {}
+        for split, price_windows in (("train", train), ("valid", valid)):
+            if price_windows is None:
+                continue
+            model.train(split == "train")
+            dataset = MarginWindows(price_windows, scaled)
+            loader = DataLoader(dataset, batch_size=config["training"]["batch_size"],
+                                shuffle=split == "train")
+            total = 0.0
+            for history, current, target in loader:
+                history, current, target = (value.to(device) for value in (history, current, target))
+                with torch.set_grad_enabled(split == "train"):
+                    loss = F.huber_loss(model(history, current), target,
+                                        delta=config["training"]["huber_delta"])
+                    if split == "train":
+                        optimizer.zero_grad()
+                        loss.backward()
+                        optimizer.step()
+                total += loss.item() * len(target)
+            losses[split] = total / len(dataset)
+        records.append({"epoch": epoch, **{f"{split}_huber": value for split, value in losses.items()}})
+        if valid is None:
+            if epoch % 10 == 0 or epoch == max_epochs:
+                print(f"margin refit {epoch:03d}/{max_epochs} train {losses['train']:.4f}", flush=True)
+        elif losses["valid"] < best_loss:
+            best_loss, best_epoch, patience = losses["valid"], epoch, 0
+            torch.save(model.state_dict(), out_dir / "margin_tcn_best.pt")
+        else:
+            patience += 1
+            if patience >= config["training"]["early_stopping_patience"]:
+                break
+        if valid is not None and (epoch % 10 == 0 or patience == 0):
+            print(f"margin epoch {epoch:03d} train {losses['train']:.4f} valid {losses['valid']:.4f}", flush=True)
+    pd.DataFrame(records).to_csv(out_dir / ("margin_tcn_loss.csv" if valid else "margin_tcn_refit_loss.csv"), index=False)
+    if valid is not None:
+        model.load_state_dict(torch.load(out_dir / "margin_tcn_best.pt", map_location=device, weights_only=True))
+    return model, center, width, best_epoch if valid is not None else max_epochs
+
+
+def predict_margin_tcn(model, x: np.ndarray, indices: np.ndarray,
+                       window: int, center: float, width: float) -> np.ndarray:
+    model.eval()
+    device = next(model.parameters()).device
+    estimates = []
+    with torch.no_grad():
+        for start in range(0, len(indices), 128):
+            batch = indices[start:start + 128]
+            history = torch.tensor(np.stack([x[i-window:i] for i in batch]),
+                                   dtype=torch.float32, device=device)
+            current = torch.tensor(x[batch], dtype=torch.float32, device=device)
+            estimates.append(model(history, current)[:, 0].cpu().numpy())
+    return np.concatenate(estimates) * width + center
 
 
 def read_margins() -> np.ndarray:
@@ -36,14 +134,15 @@ def read_margins() -> np.ndarray:
 
 def adjust_prices(base: np.ndarray, predicted_margin: np.ndarray,
                   severe_prices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Use training-event reserve prices only where predicted margin is negative."""
+    """Use training-event price medians only where predicted margin is negative."""
     adjusted = base.copy()
     triggered = predicted_margin < 0.0
-    adjusted[triggered, 1:] = severe_prices[1:]
+    adjusted[triggered] = severe_prices
     return adjusted, triggered
 
 
-def backtest(base_dir: Path, out_dir: Path, validation_start: str) -> None:
+def backtest(base_dir: Path, out_dir: Path, validation_start: str,
+             margin_model: str) -> int:
     loaders, scales = make_dataloaders(validation_start=validation_start)
     datasets = {name: loaders[name].dataset for name in ("train", "valid", "test")}
     train = datasets["train"]
@@ -51,7 +150,12 @@ def backtest(base_dir: Path, out_dir: Path, validation_start: str) -> None:
     y = scales["inverse_prices"](train.targets.numpy())
     margin = read_margins()
     fit = train.indices
-    model = Ridge(alpha=10.0).fit(x[fit], margin[fit])
+    if margin_model == "tcn":
+        model, margin_center, margin_width, best_epoch = fit_margin_tcn(
+            train, margin, datasets["valid"], out_dir)
+    else:
+        model = Ridge(alpha=10.0).fit(x[fit], margin[fit])
+        best_epoch = 0
     severe_prices = np.median(y[fit][margin[fit] < 0.0], axis=0)
     thresholds = np.percentile(y[fit], 99, axis=0)
     metrics = []
@@ -65,7 +169,9 @@ def backtest(base_dir: Path, out_dir: Path, validation_start: str) -> None:
             raise ValueError(f"{split} baseline predictions are misaligned")
         actual = baseline[[f"actual_{name}" for name in PRICE_COLUMNS]].to_numpy()
         original = baseline[[f"predicted_{name}" for name in PRICE_COLUMNS]].to_numpy()
-        predicted_margin = model.predict(x[idx])
+        predicted_margin = (predict_margin_tcn(model, x, idx, train.window,
+                                                margin_center, margin_width)
+                            if margin_model == "tcn" else model.predict(x[idx]))
         adjusted, triggered = adjust_prices(original, predicted_margin, severe_prices)
 
         result = pd.DataFrame({"period_sgt": baseline["period_sgt"],
@@ -91,15 +197,20 @@ def backtest(base_dir: Path, out_dir: Path, validation_start: str) -> None:
     pd.DataFrame(metrics).to_csv(out_dir / "metrics.csv", index=False)
     (out_dir / "backtest_settings.json").write_text(json.dumps({
         "base_run": str(base_dir), "validation_start": validation_start,
-        "ridge_alpha": 10.0, "margin_trigger_mw": 0.0,
-        "reserve_expert_training_medians_sgd_mwh": dict(zip(PRICE_COLUMNS, severe_prices.tolist())),
+        "margin_model": margin_model, "margin_model_best_epoch": best_epoch,
+        "margin_center": margin_center if margin_model == "tcn" else None,
+        "margin_width": margin_width if margin_model == "tcn" else None,
+        "ridge_alpha": 10.0 if margin_model == "ridge" else None,
+        "margin_trigger_mw": 0.0,
+        "scarcity_expert_training_medians_sgd_mwh": dict(zip(PRICE_COLUMNS, severe_prices.tolist())),
         "training_last_period": scales["training_last_period"],
         "training_samples": len(fit), "training_negative_margin_periods": int((margin[fit] < 0).sum()),
         "input_columns": scales["input_columns"],
     }, indent=2), encoding="utf-8")
+    return best_epoch
 
 
-def november(base_dir: Path, out_dir: Path) -> None:
+def november(base_dir: Path, out_dir: Path, margin_model: str, best_epoch: int) -> None:
     """Refit the margin expert using only labels available at November's first decision."""
     metadata = json.loads((base_dir / "november_model_metadata.json").read_text(encoding="utf-8"))
     original = pd.read_csv(base_dir / "november_predictions.csv")
@@ -114,7 +225,16 @@ def november(base_dir: Path, out_dir: Path) -> None:
     scale = np.asarray(metadata["x_scale"])
     x = (periods[columns].to_numpy(dtype=float) - center) / scale
     margin = read_margins()
-    model = Ridge(alpha=10.0).fit(x[fit], margin[fit])
+    if margin_model == "tcn":
+        local_time = time.dt.tz_convert("Asia/Singapore")
+        usable = fit[fit >= 48]
+        dummy_prices = np.zeros((len(x), len(PRICE_COLUMNS)), dtype=float)
+        windows = PriceWindows(x, dummy_prices, usable, 48, local_time)
+        model, margin_center, margin_width, _ = fit_margin_tcn(
+            windows, margin, None, out_dir, epochs=best_epoch)
+        torch.save(model.state_dict(), out_dir / "margin_tcn_november.pt")
+    else:
+        model = Ridge(alpha=10.0).fit(x[fit], margin[fit])
     prices = periods.loc[:, PRICE_COLUMNS].to_numpy(dtype=float)
     severe_prices = np.median(prices[fit][margin[fit] < 0.0], axis=0)
 
@@ -122,7 +242,13 @@ def november(base_dir: Path, out_dir: Path) -> None:
     if not pd.to_datetime(original["period_sgt"], utc=True).eq(pd.to_datetime(future["period_sgt"], utc=True)).all():
         raise ValueError("November baseline predictions are misaligned")
     future_x = (future[columns].to_numpy(dtype=float) - center) / scale
-    predicted_margin = model.predict(future_x)
+    if margin_model == "tcn":
+        joined_x = np.concatenate([x[-48:], future_x], axis=0)
+        predicted_margin = predict_margin_tcn(model, joined_x,
+                                               np.arange(48, len(joined_x)), 48,
+                                               margin_center, margin_width)
+    else:
+        predicted_margin = model.predict(future_x)
     adjusted, triggered = adjust_prices(original[list(PRICE_COLUMNS)].to_numpy(),
                                         predicted_margin, severe_prices)
     result = pd.DataFrame(adjusted, columns=PRICE_COLUMNS)
@@ -132,8 +258,11 @@ def november(base_dir: Path, out_dir: Path) -> None:
     result.to_csv(out_dir / "november_predictions.csv", index=False)
     (out_dir / "november_settings.json").write_text(json.dumps({
         "training_last_period": str(cutoff), "training_samples": len(fit),
+        "margin_model": margin_model, "margin_model_epochs": best_epoch,
+        "margin_center": margin_center if margin_model == "tcn" else None,
+        "margin_width": margin_width if margin_model == "tcn" else None,
         "training_negative_margin_periods": int((margin[fit] < 0).sum()),
-        "reserve_expert_training_medians_sgd_mwh": dict(zip(PRICE_COLUMNS, severe_prices.tolist())),
+        "scarcity_expert_training_medians_sgd_mwh": dict(zip(PRICE_COLUMNS, severe_prices.tolist())),
         "november_activations": int(triggered.sum()),
     }, indent=2), encoding="utf-8")
 
@@ -141,14 +270,15 @@ def november(base_dir: Path, out_dir: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-run", default="split_2p5m_0p5m")
-    parser.add_argument("--run-name", default="margin_expert_2p5m")
+    parser.add_argument("--run-name", default="margin_tcn_expert_2p5m")
     parser.add_argument("--validation-start", default="2026-09-16")
+    parser.add_argument("--margin-model", choices=("ridge", "tcn"), default="tcn")
     args = parser.parse_args()
     base_dir = HERE / "outputs" / args.base_run
     out_dir = HERE / "outputs" / args.run_name
     out_dir.mkdir(parents=True, exist_ok=True)
-    backtest(base_dir, out_dir, args.validation_start)
-    november(base_dir, out_dir)
+    best_epoch = backtest(base_dir, out_dir, args.validation_start, args.margin_model)
+    november(base_dir, out_dir, args.margin_model, best_epoch)
     subprocess.run([sys.executable, str(HERE / "plot_results.py"), str(out_dir),
                     "margin_expert"], check=True)
     print(f"Saved two-stage price predictions and metrics to {out_dir}")
