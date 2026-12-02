@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="920" viewBox="0 0 1600 920" role="img" aria-labelledby="title desc">
+  <title id="title">Four-market price forecasting architecture before and after the capacity-margin addition</title>
+  <desc id="desc">Before: issued forecast feature window enters one four-head TCN and produces four prices. After: the original price TCN is unchanged; a separately trained margin TCN predicts capacity margin from the same features. A hard switch uses four training-scarcity price medians if predicted margin is below zero, or the baseline prices otherwise.</desc>
+  <defs>
+    <marker id="blue-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M1 1 L9 5 L1 9 Z" fill="#2563eb"/></marker>
+    <marker id="amber-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M1 1 L9 5 L1 9 Z" fill="#d97706"/></marker>
+    <marker id="violet-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M1 1 L9 5 L1 9 Z" fill="#7c3aed"/></marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #17233b; }
+      .title { font-size: 34px; font-weight: 700; }
+      .subtitle { font-size: 16px; fill: #526279; }
+      .panel-title { font-size: 22px; font-weight: 700; }
+      .panel-subtitle { font-size: 15px; fill: #526279; }
+      .box-title { font-size: 19px; font-weight: 700; }
+      .box-detail { font-size: 15px; fill: #43536a; }
+      .small { font-size: 14px; fill: #526279; }
+      .box { stroke-width: 2; rx: 16; }
+      .price-line { fill: none; stroke: #2563eb; stroke-width: 4; marker-end: url(#blue-arrow); }
+      .margin-line { fill: none; stroke: #d97706; stroke-width: 4; marker-end: url(#amber-arrow); }
+      .training-line { fill: none; stroke: #7c3aed; stroke-width: 3.5; stroke-dasharray: 10 7; marker-end: url(#violet-arrow); }
+    </style>
+  </defs>
+
+  <rect width="1600" height="920" fill="#ffffff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="70" y="58" class="title" font-size="34" font-weight="700">Four-market price forecasting: before and after</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="70" y="86" class="subtitle" font-size="16" fill="#526279">One target every 30 minutes · Decision two hours ahead · All inference inputs are issued before the decision</text>
+
+  <rect x="48" y="112" width="1504" height="228" rx="24" fill="#f8fafc" stroke="#dce5ef" stroke-width="2"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="78" y="151" class="panel-title" font-size="22" font-weight="700">BEFORE</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="185" y="151" class="panel-subtitle" font-size="15" fill="#526279">Direct four-price TCN</text>
+
+  <rect x="78" y="194" width="230" height="92" class="box" stroke-width="2" rx="16" fill="#eaf2ff" stroke="#8eb6ff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="193" y="226" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Issued features X</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="193" y="252" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Past 48 × 12 + target 12</text>
+
+  <path d="M308 240 H359" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <rect x="364" y="194" width="280" height="92" class="box" stroke-width="2" rx="16" fill="#eaf2ff" stroke="#8eb6ff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="504" y="226" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Causal TCN encoder</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="504" y="252" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">4 residual blocks · 32 channels</text>
+
+  <path d="M644 240 H693" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <rect x="698" y="194" width="205" height="92" class="box" stroke-width="2" rx="16" fill="#eaf2ff" stroke="#8eb6ff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="800" y="226" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Concatenate</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="800" y="252" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Last state + target X</text>
+
+  <path d="M903 240 H953" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <rect x="958" y="194" width="246" height="92" class="box" stroke-width="2" rx="16" fill="#eaf2ff" stroke="#8eb6ff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="1081" y="226" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Four price heads</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="1081" y="252" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Each 44 → 16 → 1</text>
+
+  <path d="M1204 240 H1253" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <rect x="1258" y="194" width="218" height="92" class="box" stroke-width="2" rx="16" fill="#e8f8f0" stroke="#86cba7"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="1367" y="226" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Four prices</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="1367" y="252" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">E · P · C · R</text>
+
+  <rect x="48" y="366" width="1504" height="514" rx="24" fill="#f8fafc" stroke="#dce5ef" stroke-width="2"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="78" y="405" class="panel-title" font-size="22" font-weight="700">AFTER</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="173" y="405" class="panel-subtitle" font-size="15" fill="#526279">Original four-price network retained; separate margin network and final price selector added</text>
+
+  <rect x="78" y="558" width="230" height="100" class="box" stroke-width="2" rx="16" fill="#eaf2ff" stroke="#8eb6ff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="193" y="590" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Same issued X</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="193" y="617" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Past 48 × 12</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="193" y="641" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">+ target 12</text>
+
+  <path d="M308 592 H333 Q344 592 344 577 V495 H359" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <rect x="364" y="450" width="280" height="90" class="box" stroke-width="2" rx="16" fill="#eaf2ff" stroke="#8eb6ff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="504" y="483" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Four-head price TCN</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="504" y="511" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Unchanged baseline model</text>
+
+  <path d="M644 495 H693" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <rect x="698" y="450" width="250" height="90" class="box" stroke-width="2" rx="16" fill="#eaf2ff" stroke="#8eb6ff"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="823" y="483" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Baseline prices</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="823" y="511" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Four predicted values</text>
+
+  <path d="M308 624 H333 Q344 624 344 640 V717 H359" class="margin-line" fill="none" stroke="#d97706" stroke-width="4" marker-end="url(#amber-arrow)"/>
+  <rect x="364" y="672" width="280" height="90" class="box" stroke-width="2" rx="16" fill="#fff1dd" stroke="#e9ad54"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="504" y="705" text-anchor="middle" class="box-title" font-size="19" font-weight="700">One-head margin TCN</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="504" y="733" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Independently trained weights</text>
+
+  <path d="M644 717 H693" class="margin-line" fill="none" stroke="#d97706" stroke-width="4" marker-end="url(#amber-arrow)"/>
+  <rect x="698" y="672" width="250" height="90" class="box" stroke-width="2" rx="16" fill="#fff1dd" stroke="#e9ad54"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="823" y="705" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Predicted margin</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="823" y="733" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">One value in MW</text>
+
+  <path d="M948 495 H1037 Q1055 495 1055 516 V595 H1095" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <path d="M948 717 H1037 Q1055 717 1055 700 V645 H1095" class="margin-line" fill="none" stroke="#d97706" stroke-width="4" marker-end="url(#amber-arrow)"/>
+
+  <rect x="1099" y="566" width="242" height="103" class="box" stroke-width="2" rx="16" fill="#f0edff" stroke="#ad9af2"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="1220" y="601" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Hard price selector</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="1220" y="628" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">If margin &lt; 0 MW: medians</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="1220" y="651" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Otherwise: baseline</text>
+
+  <rect x="884" y="790" width="302" height="62" class="box" stroke-width="2" rx="16" fill="#f2ebff" stroke="#ad9af2"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="1035" y="816" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Four scarcity medians</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="1035" y="839" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">Fitted on training labels only</text>
+  <path d="M1186 821 H1220 Q1235 821 1235 806 V674" class="training-line" fill="none" stroke="#7c3aed" stroke-width="3.5" stroke-dasharray="10 7" marker-end="url(#violet-arrow)"/>
+
+  <path d="M1341 617 H1370" class="price-line" fill="none" stroke="#2563eb" stroke-width="4" marker-end="url(#blue-arrow)"/>
+  <rect x="1375" y="566" width="137" height="103" class="box" stroke-width="2" rx="16" fill="#e8f8f0" stroke="#86cba7"/>
+  <text font-family="Arial, Helvetica, sans-serif" x="1443" y="601" text-anchor="middle" class="box-title" font-size="19" font-weight="700">Final four</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="1443" y="628" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">prices</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="1443" y="652" text-anchor="middle" class="box-detail" font-size="15" fill="#43536a">E · P · C · R</text>
+
+  <text font-family="Arial, Helvetica, sans-serif" x="78" y="839" class="small" font-size="14" fill="#526279">No realized target labels at inference.</text>
+  <text font-family="Arial, Helvetica, sans-serif" x="70" y="907" class="small" font-size="14" fill="#526279">Blue: baseline price path   ·   Amber: predicted capacity-margin path   ·   Dashed violet: training-only price statistics</text>
+</svg>

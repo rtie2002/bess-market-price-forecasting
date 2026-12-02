@@ -132,6 +132,14 @@ For the 17:30 example, even the most recent historical target row has a 2 h fore
 
 ## 5. Exact model architecture
 
+### Before and after the change
+
+![Before and after architecture of the four-market price forecaster](figures/architecture_before_after.png)
+
+[Download the editable vector version](figures/architecture_before_after.svg).
+
+The **before** row is the original direct four-price TCN. The **after** row keeps that price network and adds a second, independently trained TCN for capacity margin. Both networks read the same decision-time input, but neither passes its hidden state to the other. The margin prediction controls a final selector: negative predicted margin chooses four **training-only scarcity medians**; nonnegative predicted margin retains the original four prices. The dashed arrow in the figure represents a statistic fitted from historical labels, not a target-time input.
+
 ### 5.1 Shared design, independent weights
 
 Both models instantiate `TCNPriceForecaster` with the same causal history encoder. The price instance has **four** separate output heads; the margin instance has **one** output head. They do **not** share trained weights.
@@ -188,6 +196,20 @@ Inside each instance, `history` is transposed from `[B, 48, 12]` to `[B, 12, 48]
 The ordinary daily price pattern occurs many times, while true shortage events are scarce. A loss calculated over all price periods can learn normal behavior well and still miss a rare high-price regime. Realized margin supplies a continuous supervision target at every training half-hour: the model can learn how close the system is to shortage even from positive-margin periods. The margin prediction then controls the price expert.
 
 This is an **auxiliary-target model followed by an expert switch**. It is not a jointly trained five-head TCN, and margin is not a fifth market price.
+
+### 5.4 Which paper does this method come from?
+
+**No single paper contains the exact implemented system.** The following papers support different design choices; the margin threshold and four-median selector are our project-specific experiment, not a reproduction of any of them.
+
+| Component of our system | Closest published support | What the paper actually does |
+| --- | --- | --- |
+| Causal, dilated, residual TCN sequence encoder | [Bai, Kolter & Koltun (2018)](https://arxiv.org/abs/1803.01271) | Studies TCNs as general sequence models; does not propose our electricity-price switch. |
+| TCN applied to electricity price forecasting with historical and future exogenous inputs | [Shi & Wang (2024), *International Journal of Electrical Power & Energy Systems*](https://www.sciencedirect.com/science/article/pii/S0142061524003983) | Proposes a heteroscedastic encoder–decoder TCN for day-ahead prices; its architecture and output uncertainty differ from ours. |
+| A staged route to an electricity price forecast | [Luo & Weng (2019), *Applied Energy*](https://doi.org/10.1016/j.apenergy.2019.03.129) | First forecasts generation, then maps forecast generation to price. Our two models instead run in parallel, and the second prediction selects a price regime. |
+| System tightness as information about extreme price occurrence | [Liu et al. (2022), *Energy*](https://doi.org/10.1016/j.energy.2022.123417) | Uses reserve capacity and other market factors in logistic regression for extreme-price *occurrence*. It does not predict this competition's `raw_capacity_margin_mw` or replace prices with medians. |
+| Chronological, out-of-sample electricity-price evaluation | [Lago et al. (2021), *Applied Energy*](https://doi.org/10.1016/j.apenergy.2021.116983) | Provides forecasting benchmarks and evaluation guidance; it is not the source of our price selector. |
+
+Our **implemented addition** is specifically: fit a separate margin TCN on historical realized margin; compute four price medians only from negative-margin training periods; at inference use the *predicted* margin's zero crossing to choose between those medians and the unchanged price TCN output. The zero cutoff has an interpretable scarcity meaning, but the exact label definition and its transfer to new periods remain empirical questions. We should describe this as an **adapted experimental method**, not claim that a cited paper proposed the complete architecture or that its research novelty is established.
 
 ---
 
