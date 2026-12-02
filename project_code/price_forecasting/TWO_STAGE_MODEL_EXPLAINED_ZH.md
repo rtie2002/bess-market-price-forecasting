@@ -407,6 +407,12 @@ python project_code/price_forecasting/margin_expert.py
 python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m
 ```
 
+如果模型预测文件已经存在，只想重画比较表和全部 10 月日图、周图，而不重新训练两套 TCN：
+
+```powershell
+python project_code/price_forecasting/plot_results.py project_code/price_forecasting/outputs/margin_tcn_expert_2p5m margin_expert
+```
+
 | 路径 | 内容 |
 | --- | --- |
 | `outputs/split_2p5m_0p5m/best_model.pt` | 10 月回测用的四价 TCN checkpoint |
@@ -414,12 +420,12 @@ python project_code/price_forecasting/margin_expert.py --margin-model ridge --ru
 | `outputs/split_2p5m_0p5m/november_predictions.csv` | 四价 TCN 11 月重训预测 |
 | `outputs/margin_tcn_expert_2p5m/margin_tcn_best.pt` | 回测用余量 TCN checkpoint |
 | `outputs/margin_tcn_expert_2p5m/margin_tcn_november.pt` | 11 月重训余量 TCN checkpoint |
-| `outputs/margin_tcn_expert_2p5m/metrics.csv` | 原 TCN 与两阶段模型的各市场 MAE、训练 P99 尖峰 MAE、余量 MAE、触发/误报数 |
+| `outputs/margin_tcn_expert_2p5m/metrics.csv` | 原 TCN 与两阶段模型的各市场 MAE、RMSE、偏差、训练 P99 尖峰 MAE、余量 MAE、触发/误报数 |
 | `outputs/margin_tcn_expert_2p5m/test_predictions.csv` | 每个 10 月时段的预测余量、触发标志、真实价格、原价格和最终价格 |
 | `outputs/margin_tcn_expert_2p5m/november_predictions.csv` | 1,440 行最终四价、预测余量和触发标志；没有真实价 |
 | `outputs/margin_tcn_expert_2p5m/margin_tcn_loss.png` | 余量 TCN 训练/验证损失曲线 |
-| `outputs/margin_tcn_expert_2p5m/october_metrics_comparison.png` | 四市场整段 MAE 与尖峰 MAE 摘要表 |
-| `outputs/margin_tcn_expert_2p5m/waveforms/` | 10 月整体、尖峰日、尖峰周真实价与两种预测的比较图 |
+| `outputs/margin_tcn_expert_2p5m/october_metrics_comparison.png` | 四个市场中两种方法各自的 MAE、RMSE、训练期 P99 尖峰 MAE 完整比较表 |
+| `outputs/margin_tcn_expert_2p5m/waveforms/` | 10 月整体比较图、`daily/` 中全部 31 天、`weekly/` 中全部 5 个周一至周日周，以及尖峰时段图 |
 | [`PRICE_MODEL_IMPROVEMENT_LOG.md`](PRICE_MODEL_IMPROVEMENT_LOG.md) | 本轮失败实验、成功实验、前推检查和泄漏审计日志 |
 
 `outputs/` 是本地生成结果，仓库 `.gitignore` 不将它同步到 GitHub。另一台机器 `git pull` 后能拿到代码与本文，但要在拥有官方数据的机器上运行上述命令，才能重新生成 CSV、checkpoint 和 PNG。

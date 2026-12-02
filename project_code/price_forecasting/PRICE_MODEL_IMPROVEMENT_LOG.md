@@ -12,6 +12,8 @@ Configuration update (2 December 2026): `config.yaml` now holds the default vali
 
 Run-button update: `margin_expert.py` can now be the single entry point. It switches from a selected `.venv` Python to the active Conda Python before importing PyTorch, reuses a complete price baseline with matching split dates, or invokes `train.py` first if that baseline is missing or mismatched. This orchestration change has no new measured price result.
 
+Plot update: the two-method October table now reports each method's MAE, RMSE, and training-P99 spike MAE. The margin-expert run exports every October day and Monday–Sunday week in `waveforms/daily/` and `waveforms/weekly/`, in addition to the overall and highlighted spike plots. The table can be regenerated from saved predictions without retraining; this changes presentation and CSV metrics, not forecasts.
+
 ## Experiments
 
 | Candidate | 9月验证 MAE | 10月 MAE | Interpretation |

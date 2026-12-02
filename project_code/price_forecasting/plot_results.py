@@ -51,6 +51,27 @@ def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> No
     plt.close(fig)
 
 
+def plot_all_waveforms(frame: pd.DataFrame, title: str) -> Path:
+    """Save overall, every Monday–Sunday week, and every day for either run."""
+    waveforms = OUT / "waveforms"
+    (waveforms / "weekly").mkdir(parents=True, exist_ok=True)
+    (waveforms / "daily").mkdir(parents=True, exist_ok=True)
+    plot_waveform(frame, waveforms / "overall.png", f"{title} | all half-hour periods", "overall")
+
+    # The first and last Monday–Sunday weeks may contain only October dates.
+    week_start = (frame["period_sgt"] - pd.to_timedelta(frame["period_sgt"].dt.dayofweek, unit="D")).dt.date
+    for monday, subset in frame.groupby(week_start, sort=True):
+        sunday = monday + timedelta(days=6)
+        span = f"{monday}_to_{sunday}"
+        plot_waveform(subset, waveforms / "weekly" / f"{span}.png",
+                      f"{title} | week {monday} to {sunday}", "weekly")
+
+    for day, subset in frame.groupby(frame["period_sgt"].dt.date, sort=True):
+        plot_waveform(subset, waveforms / "daily" / f"{day}.png",
+                      f"{title} | {day}", "daily")
+    return waveforms
+
+
 def main() -> None:
     metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test'")
     fig, ax = plt.subplots(figsize=(9, 1.8))
@@ -79,22 +100,7 @@ def main() -> None:
 
     frame = pd.read_csv(OUT / "test_predictions.csv")
     frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
-    waveforms = OUT / "waveforms"
-    (waveforms / "weekly").mkdir(parents=True, exist_ok=True)
-    (waveforms / "daily").mkdir(parents=True, exist_ok=True)
-    plot_waveform(frame, waveforms / "overall.png", "October backtest | all half-hour periods", "overall")
-
-    # Weeks run Monday–Sunday. October's first and last weeks are partial.
-    week_start = (frame["period_sgt"] - pd.to_timedelta(frame["period_sgt"].dt.dayofweek, unit="D")).dt.date
-    for monday, subset in frame.groupby(week_start, sort=True):
-        sunday = monday + timedelta(days=6)
-        span = f"{monday}_to_{sunday}"
-        plot_waveform(subset, waveforms / "weekly" / f"{span}.png",
-                      f"October backtest | week {monday} to {sunday}", "weekly")
-
-    for day, subset in frame.groupby(frame["period_sgt"].dt.date, sort=True):
-        plot_waveform(subset, waveforms / "daily" / f"{day}.png",
-                      f"October backtest | {day}", "daily")
+    plot_all_waveforms(frame, "October backtest")
 
     # These two figures were saved at the output root by older runs.
     for old_name in ("october_price_overlay.png", "october_12_price_overlay.png"):
@@ -103,21 +109,28 @@ def main() -> None:
 
 def plot_margin_expert() -> None:
     metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test'")
+    frame = pd.read_csv(OUT / "test_predictions.csv")
+    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
     rows = []
-    for market in PRICE_COLUMNS:
-        pair = metrics.loc[metrics["market"] == market].set_index("method")
-        rows.append([market.split("_")[0].title(),
-                     f"{pair.loc['TCN', 'mae_sgd_mwh']:.2f}",
-                     f"{pair.loc['TCN_plus_margin', 'mae_sgd_mwh']:.2f}",
-                     f"{pair.loc['TCN_plus_margin', 'spike_mae_sgd_mwh']:.2f}"])
-    fig, ax = plt.subplots(figsize=(9, 2.2))
+    for label, market in zip(NAMES, PRICE_COLUMNS):
+        threshold = metrics.loc[metrics["market"] == market, "train_p99_threshold"].iloc[0]
+        actual = frame[f"actual_{market}"]
+        spike = actual >= threshold
+        for method, column in (("TCN", f"baseline_{market}"),
+                               ("Margin expert", f"predicted_{market}")):
+            error = frame[column] - actual
+            rows.append([label.title(), method, f"{error.abs().mean():.2f}",
+                         f"{(error.pow(2).mean())**0.5:.2f}",
+                         f"{error[spike].abs().mean():.2f}"])
+    fig, ax = plt.subplots(figsize=(10, 3.3))
     ax.axis("off")
     table = ax.table(cellText=rows,
-                     colLabels=["Market", "TCN MAE", "Margin expert MAE", "Expert spike MAE"],
-                     bbox=[0, 0, 1, 0.8], cellLoc="center")
+                     colLabels=["Market", "Method", "MAE", "RMSE", "Spike MAE"],
+                     colWidths=[0.19, 0.25, 0.17, 0.17, 0.22],
+                     bbox=[0, 0, 1, 0.87], cellLoc="center")
     table.auto_set_font_size(False)
     table.set_fontsize(10)
-    ax.set_title("October backtest | S$/MWh | training P99 spikes", pad=3)
+    ax.set_title("October backtest | S$/MWh | spikes above training P99", pad=3)
     fig.savefig(OUT / "october_metrics_comparison.png", dpi=170,
                 bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
@@ -136,11 +149,7 @@ def plot_margin_expert() -> None:
         fig.savefig(OUT / "margin_tcn_loss.png", dpi=170)
         plt.close(fig)
 
-    frame = pd.read_csv(OUT / "test_predictions.csv")
-    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
-    waveforms = OUT / "waveforms"
-    waveforms.mkdir(parents=True, exist_ok=True)
-    plot_waveform(frame, waveforms / "overall.png", "October | TCN versus capacity-margin expert", "overall")
+    waveforms = plot_all_waveforms(frame, "October backtest | TCN versus margin expert")
     event_day = frame.loc[frame["period_sgt"].dt.date == pd.Timestamp("2026-10-12").date()]
     plot_waveform(event_day, waveforms / "2026-10-12.png", "October 12 | price spike", "daily")
     event_week = frame.loc[(frame["period_sgt"] >= pd.Timestamp("2026-10-12", tz="Asia/Singapore"))

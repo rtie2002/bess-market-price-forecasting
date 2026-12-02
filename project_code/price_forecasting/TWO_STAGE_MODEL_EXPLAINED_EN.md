@@ -409,6 +409,12 @@ You can also open `margin_expert.py` in VS Code and click Run. It reads the Sept
 python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m
 ```
 
+To regenerate only the comparison table and all October waveforms from an existing saved run, without retraining either model:
+
+```powershell
+python project_code/price_forecasting/plot_results.py project_code/price_forecasting/outputs/margin_tcn_expert_2p5m margin_expert
+```
+
 | File or folder | Contents |
 | --- | --- |
 | `outputs/split_2p5m_0p5m/best_model.pt` | Four-price TCN checkpoint used for October backtesting |
@@ -416,12 +422,12 @@ python project_code/price_forecasting/margin_expert.py --margin-model ridge --ru
 | `outputs/split_2p5m_0p5m/november_predictions.csv` | Separately refitted baseline November prices |
 | `outputs/margin_tcn_expert_2p5m/margin_tcn_best.pt` | October backtest margin TCN checkpoint |
 | `outputs/margin_tcn_expert_2p5m/margin_tcn_november.pt` | November-refit margin TCN checkpoint |
-| `outputs/margin_tcn_expert_2p5m/metrics.csv` | Four-market baseline/two-stage MAE, training-P99 spike MAE, margin MAE, activations, and false activations |
+| `outputs/margin_tcn_expert_2p5m/metrics.csv` | Four-market baseline/two-stage MAE, RMSE, bias, training-P99 spike MAE, margin MAE, activations, and false activations |
 | `outputs/margin_tcn_expert_2p5m/test_predictions.csv` | Every October target's predicted margin, switch flag, realized prices, baseline prices, and final prices |
 | `outputs/margin_tcn_expert_2p5m/november_predictions.csv` | 1,440 final price vectors plus predicted margin and activation flag; no realized prices |
 | `outputs/margin_tcn_expert_2p5m/margin_tcn_loss.png` | Margin-model training and September validation loss |
-| `outputs/margin_tcn_expert_2p5m/october_metrics_comparison.png` | October market comparison table |
-| `outputs/margin_tcn_expert_2p5m/waveforms/` | Overall October, spike-day, and spike-week price overlays |
+| `outputs/margin_tcn_expert_2p5m/october_metrics_comparison.png` | October table with MAE, RMSE, and training-P99 spike MAE for both TCN and margin expert in all four markets |
+| `outputs/margin_tcn_expert_2p5m/waveforms/` | Overall October overlay, all 31 days in `daily/`, all five Monday–Sunday weeks in `weekly/`, plus highlighted spike plots |
 | [`PRICE_MODEL_IMPROVEMENT_LOG.md`](PRICE_MODEL_IMPROVEMENT_LOG.md) | Successful/failed experiments, forward-event checks, and leakage audit |
 
 The repository ignores generated `outputs/`. On another machine, `git pull` retrieves the **code and this manual**, while the CSVs, checkpoints, and PNGs must be regenerated on a machine that has the official data.

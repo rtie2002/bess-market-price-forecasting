@@ -195,9 +195,12 @@ def backtest(base_dir: Path, out_dir: Path, validation_start: str,
             result[f"predicted_{name}"] = adjusted[:, k]
             spike = actual[:, k] >= thresholds[k]
             for method, estimate in (("TCN", original[:, k]), ("TCN_plus_margin", adjusted[:, k])):
-                error = np.abs(estimate - actual[:, k])
+                residual = estimate - actual[:, k]
+                error = np.abs(residual)
                 metrics.append({"split": split, "method": method, "market": name,
                                 "n": len(idx), "mae_sgd_mwh": error.mean(),
+                                "rmse_sgd_mwh": np.sqrt(np.mean(residual**2)),
+                                "bias_sgd_mwh": residual.mean(),
                                 "train_p99_threshold": thresholds[k], "spike_n": int(spike.sum()),
                                 "spike_mae_sgd_mwh": error[spike].mean() if spike.any() else np.nan,
                                 "margin_mae_mw": np.abs(predicted_margin - margin[idx]).mean(),
