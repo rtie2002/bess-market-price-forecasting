@@ -60,7 +60,7 @@ class PriceWindows(Dataset):
 
 
 def make_dataloaders(config_path: Path = HERE / "config.yaml",
-                     validation_start: str = "2026-09-01") -> tuple[dict, dict]:
+                     validation_start: str | None = None) -> tuple[dict, dict]:
     """Read the saved dataset and build chronological train/valid/test loaders.
 
     The wide CSV has all four forecast vintages. Only vintages issued by the
@@ -106,17 +106,20 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml",
 
     # The first validation forecast is made before its target period, so
     # exclude training labels whose delivery ends after that decision.
-    valid_start = pd.Timestamp(validation_start, tz="Asia/Singapore")
-    october = pd.Timestamp("2026-10-01", tz="Asia/Singapore")
+    valid_start = pd.Timestamp(validation_start or config["split"]["validation_start"],
+                               tz="Asia/Singapore")
+    test_start = pd.Timestamp(config["split"]["test_start"], tz="Asia/Singapore")
+    if valid_start >= test_start:
+        raise ValueError("Validation must start before the test period")
     indices = np.arange(window, len(periods))
     first_valid_asof = valid_start - pd.Timedelta(hours=lead_hours)
-    first_test_asof = october - pd.Timedelta(hours=lead_hours)
+    first_test_asof = test_start - pd.Timedelta(hours=lead_hours)
     train_idx = indices[(time.iloc[indices] + pd.Timedelta(minutes=30)) <= first_valid_asof]
-    # The checkpoint used for the first October decision cannot be selected
-    # with September prices whose delivery period ends after that decision.
+    # The checkpoint used for the first test decision cannot be selected with
+    # validation prices whose delivery period ends after that decision.
     valid_idx = indices[(time.iloc[indices] >= valid_start)
                         & ((time.iloc[indices] + pd.Timedelta(minutes=30)) <= first_test_asof)]
-    test_idx = indices[time.iloc[indices] >= october]
+    test_idx = indices[time.iloc[indices] >= test_start]
 
     x = periods.loc[:, input_columns].to_numpy(dtype=np.float64)
     y = periods.loc[:, PRICE_COLUMNS].to_numpy(dtype=np.float64)
@@ -171,6 +174,7 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml",
         "history_window_steps": window,
         "training_last_period": str(time.iloc[train_idx[-1]]),
         "validation_start": str(valid_start),
+        "test_start": str(test_start),
         "october_history": periods.loc[time >= pd.Timestamp("2026-10-31", tz="Asia/Singapore"), ["period_sgt", *input_columns]].tail(window).copy(),
         "x_median": x_median,
         "x_scale": x_scale,
@@ -320,10 +324,11 @@ def refit_for_november(config, backtest_scales, epochs, device):
 
 
 def main():
+    config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--validation-start", default="2026-09-01",
+    parser.add_argument("--validation-start", default=config["split"]["validation_start"],
                         help="First validation target date in Singapore time")
-    parser.add_argument("--run-name", default="tcn_first_run",
+    parser.add_argument("--run-name", default=config["runs"]["price"],
                         help="Results subfolder under outputs/")
     parser.add_argument("--backtest-only", action="store_true",
                         help="Skip the separate November refit")
@@ -332,11 +337,13 @@ def main():
     args = parser.parse_args()
     global OUTPUT_DIR
     OUTPUT_DIR = HERE / "outputs" / args.run_name
-    config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     torch.manual_seed(config["training"]["seed"])
     np.random.seed(config["training"]["seed"])
     torch.set_num_threads(min(4, torch.get_num_threads()))
     loaders, scales = make_dataloaders(validation_start=args.validation_start)
+    for split in ("train", "valid", "test"):
+        periods = loaders[split].dataset.target_periods
+        print(f"{split}: {len(periods)} targets, {periods.iloc[0]} to {periods.iloc[-1]}", flush=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "config.yaml", OUTPUT_DIR / "config.yaml")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -411,6 +418,7 @@ def main():
             "price_columns": PRICE_COLUMNS, "forecast_lead_hours": scales["forecast_lead_hours"],
             "training_last_period": scales["training_last_period"],
             "validation_start": scales["validation_start"],
+            "test_start": scales["test_start"],
             "x_median": scales["x_median"].tolist(), "x_scale": scales["x_scale"].tolist(),
             "y_median": scales["y_median"].tolist(), "y_scale": scales["y_scale"].tolist()}
     (OUTPUT_DIR / "model_metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")

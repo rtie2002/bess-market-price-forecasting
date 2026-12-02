@@ -9,6 +9,19 @@ data:
   history_window_steps: 48  # 48 half-hour periods = 24 hours
   markets: [Energy, Primary, Contingency, Regulation]
 
+split:
+  # Training starts at the first available July row after 48 history steps.
+  # A label enters training only if its half-hour delivery ends before the
+  # first validation decision (validation_start minus forecast_lead_hours).
+  validation_start: "2026-09-16"
+  # Validation ends by the first test decision; October is held out for backtesting.
+  test_start: "2026-10-01"
+
+runs:
+  # Change these names when changing split dates to keep old results separate.
+  price: split_2p5m_0p5m
+  margin_expert: margin_tcn_expert_2p5m
+
 model:
   name: TCNPriceForecaster
   # history_features and current_features come from the selected input columns.

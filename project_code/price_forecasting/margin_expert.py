@@ -7,9 +7,19 @@ validation, October, and November decision uses a margin predicted from X.
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+# Match train.py when VS Code's Run button selects .venv but the terminal has
+# an active Conda environment containing PyTorch.
+conda_prefix = os.environ.get("CONDA_PREFIX")
+if conda_prefix and ".venv" in Path(sys.executable).parts:
+    conda_python = Path(conda_prefix) / "python.exe"
+    if conda_python.is_file() and conda_python.resolve() != Path(sys.executable).resolve():
+        print(f"Using active Conda interpreter: {conda_python}", flush=True)
+        raise SystemExit(subprocess.call([str(conda_python), *sys.argv]))
 
 import numpy as np
 import pandas as pd
@@ -197,6 +207,7 @@ def backtest(base_dir: Path, out_dir: Path, validation_start: str,
     pd.DataFrame(metrics).to_csv(out_dir / "metrics.csv", index=False)
     (out_dir / "backtest_settings.json").write_text(json.dumps({
         "base_run": str(base_dir), "validation_start": validation_start,
+        "test_start": scales["test_start"],
         "margin_model": margin_model, "margin_model_best_epoch": best_epoch,
         "margin_center": margin_center if margin_model == "tcn" else None,
         "margin_width": margin_width if margin_model == "tcn" else None,
@@ -268,14 +279,17 @@ def november(base_dir: Path, out_dir: Path, margin_model: str, best_epoch: int) 
 
 
 def main() -> None:
+    config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-run", default="split_2p5m_0p5m")
-    parser.add_argument("--run-name", default="margin_tcn_expert_2p5m")
-    parser.add_argument("--validation-start", default="2026-09-16")
+    parser.add_argument("--base-run", default=config["runs"]["price"])
+    parser.add_argument("--run-name", default=config["runs"]["margin_expert"])
+    parser.add_argument("--validation-start", default=config["split"]["validation_start"])
     parser.add_argument("--margin-model", choices=("ridge", "tcn"), default="tcn")
     args = parser.parse_args()
     base_dir = HERE / "outputs" / args.base_run
     out_dir = HERE / "outputs" / args.run_name
+    print(f"Margin expert: baseline={base_dir.name}, output={out_dir.name}, "
+          f"validation starts {args.validation_start}", flush=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     best_epoch = backtest(base_dir, out_dir, args.validation_start, args.margin_model)
     november(base_dir, out_dir, args.margin_model, best_epoch)

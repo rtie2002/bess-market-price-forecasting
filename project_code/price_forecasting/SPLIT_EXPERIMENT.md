@@ -57,4 +57,5 @@ python project_code/price_forecasting/train.py --validation-start 2026-09-16 --r
 
 Each run writes metrics, predictions, a checkpoint, and plots to its own
 `project_code/price_forecasting/outputs/<run-name>/` directory. Running
-`train.py` without flags retains the original split and output directory.
+`train.py` without flags now uses the September 16 validation start and
+`split_2p5m_0p5m` output name configured in `config.yaml`.

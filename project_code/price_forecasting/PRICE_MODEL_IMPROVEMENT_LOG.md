@@ -8,6 +8,8 @@
 - All MAEs below are in S$/MWh equivalent. Market order is Energy / Primary / Contingency / Regulation.
 - The numeric results below came from the local CPU run with seed 42. The margin TCN can use CUDA on a GPU machine; small training differences may change the selected checkpoint and backtest numbers.
 
+Configuration update (2 December 2026): `config.yaml` now holds the default validation/test starts and both output-folder names. Running `train.py` and then `margin_expert.py` without flags selects the same 2.5-month/0.5-month October protocol as the commands below. A loader-only check reproduced **3,644 train, 716 validation, and 1,488 test** target windows; the September 1 command-line override reproduced **2,924/1,436/1,488**. No training or new price metrics were run for this configuration change.
+
 ## Experiments
 
 | Candidate | 9月验证 MAE | 10月 MAE | Interpretation |
@@ -58,7 +60,7 @@ The new margin model uses realized margin only in fitting and retrospective scor
 From the BESS project root in the environment with PyTorch and scikit-learn:
 
 ```powershell
-python project_code/price_forecasting/train.py --validation-start 2026-09-16 --run-name split_2p5m_0p5m
+python project_code/price_forecasting/train.py
 python project_code/price_forecasting/margin_expert.py
 ```
 

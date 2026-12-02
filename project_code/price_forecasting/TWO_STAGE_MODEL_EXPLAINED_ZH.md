@@ -398,11 +398,11 @@ MAE 是逐半小时绝对误差的平均：$\mathrm{MAE}=\frac1N\sum_t |\hat p_t
 从 BESS 项目根目录运行，确保当前 Python 环境已有 `torch`、`pandas`、`numpy`、`PyYAML`、`scikit-learn` 和 `matplotlib`：
 
 ```powershell
-python project_code/price_forecasting/train.py --validation-start 2026-09-16 --run-name split_2p5m_0p5m
+python project_code/price_forecasting/train.py
 python project_code/price_forecasting/margin_expert.py
 ```
 
-第一条训练四价 TCN，并保存 10 月回测和 11 月独立重训结果；第二条默认训练**一输出余量 TCN**，读取第一条保存的四价预测，执行紧缺切换、评估并导出 11 月结果。已有第一条的完整输出时，只运行第二条即可。较快的 Ridge 余量对照可运行：
+两条命令现在都从 [`config.yaml`](config.yaml) 读取 `split.validation_start`（9 月 16 日）和 `runs` 中的结果目录；`split.test_start` 指定 10 月回测起点。第一条训练四价 TCN，并保存 10 月回测和 11 月独立重训结果；第二条默认训练**一输出余量 TCN**，读取第一条保存的四价预测，执行紧缺切换、评估并导出 11 月结果。已有第一条的完整输出时，只运行第二条即可。若改动切分日期，请同时改动 `runs` 目录名，以免覆盖之前的实验。较快的 Ridge 余量对照可运行：
 
 ```powershell
 python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m
