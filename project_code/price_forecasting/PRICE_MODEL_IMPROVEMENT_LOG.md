@@ -10,6 +10,8 @@
 
 Configuration update (2 December 2026): `config.yaml` now holds the default validation/test starts and both output-folder names. Running `train.py` and then `margin_expert.py` without flags selects the same 2.5-month/0.5-month October protocol as the commands below. A loader-only check reproduced **3,644 train, 716 validation, and 1,488 test** target windows; the September 1 command-line override reproduced **2,924/1,436/1,488**. No training or new price metrics were run for this configuration change.
 
+Run-button update: `margin_expert.py` can now be the single entry point. It switches from a selected `.venv` Python to the active Conda Python before importing PyTorch, reuses a complete price baseline with matching split dates, or invokes `train.py` first if that baseline is missing or mismatched. This orchestration change has no new measured price result.
+
 ## Experiments
 
 | Candidate | 9月验证 MAE | 10月 MAE | Interpretation |
@@ -60,11 +62,10 @@ The new margin model uses realized margin only in fitting and retrospective scor
 From the BESS project root in the environment with PyTorch and scikit-learn:
 
 ```powershell
-python project_code/price_forecasting/train.py
 python project_code/price_forecasting/margin_expert.py
 ```
 
-If the TCN checkpoint already exists, rerun just the margin expert. The default is the margin TCN and its outputs are under `project_code/price_forecasting/outputs/margin_tcn_expert_2p5m/`: `metrics.csv`, aligned validation/October prediction CSVs, `november_predictions.csv`, margin checkpoints and settings, learning curve, October comparison table, and `waveforms/` with overall, spike-day, and spike-week plots. To reproduce the faster Ridge control, run `python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m`. The 31 daily and five weekly **TCN baseline** plots remain under `outputs/split_2p5m_0p5m/waveforms/`.
+This one entry point builds the four-price TCN first if its complete saved run is missing or has a different split; otherwise it reuses that run. It then fits the margin TCN and combines the predictions. Its outputs are under `project_code/price_forecasting/outputs/margin_tcn_expert_2p5m/`: `metrics.csv`, aligned validation/October prediction CSVs, `november_predictions.csv`, margin checkpoints and settings, learning curve, October comparison table, and `waveforms/` with overall, spike-day, and spike-week plots. To reproduce the faster Ridge control, run `python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m`. The 31 daily and five weekly **TCN baseline** plots remain under `outputs/split_2p5m_0p5m/waveforms/`.
 
 ## Next research step
 

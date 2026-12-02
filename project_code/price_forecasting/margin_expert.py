@@ -1,8 +1,10 @@
 """Two-stage four-price experiment using a predicted capacity margin.
 
-Run after ``train.py`` has produced the TCN baseline. Actual capacity margin
-is used only as a training target and for retrospective evaluation; every
-validation, October, and November decision uses a margin predicted from X.
+Run this file directly. It trains the four-price TCN first if its saved
+baseline is missing, then trains the margin TCN and combines their forecasts.
+Actual capacity margin is used only as a training target and for retrospective
+evaluation; every validation, October, and November decision uses a margin
+predicted from X.
 """
 
 import argparse
@@ -290,6 +292,28 @@ def main() -> None:
     out_dir = HERE / "outputs" / args.run_name
     print(f"Margin expert: baseline={base_dir.name}, output={out_dir.name}, "
           f"validation starts {args.validation_start}", flush=True)
+    # One-click run: reuse a complete price run; otherwise build it before
+    # fitting the separate margin model. Generated outputs are not in Git.
+    baseline_files = ("best_model.pt", "model_metadata.json", "valid_predictions.csv",
+                      "test_predictions.csv", "november_predictions.csv",
+                      "november_model_metadata.json")
+    baseline_ready = all((base_dir / name).is_file() for name in baseline_files)
+    if baseline_ready:
+        saved = json.loads((base_dir / "model_metadata.json").read_text(encoding="utf-8"))
+        saved_test_start = saved.get("test_start") or pd.read_csv(
+            base_dir / "test_predictions.csv", usecols=["period_sgt"], nrows=1
+        )["period_sgt"].iloc[0]
+        baseline_ready = (
+            pd.Timestamp(saved["validation_start"]) == pd.Timestamp(args.validation_start, tz="Asia/Singapore")
+            and pd.Timestamp(saved_test_start) == pd.Timestamp(config["split"]["test_start"], tz="Asia/Singapore")
+        )
+    if not baseline_ready:
+        print("Four-price baseline is missing or uses another split; training it first.", flush=True)
+        subprocess.run([sys.executable, str(HERE / "train.py"),
+                        "--validation-start", args.validation_start,
+                        "--run-name", args.base_run], check=True)
+    else:
+        print("Reusing the saved four-price baseline.", flush=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     best_epoch = backtest(base_dir, out_dir, args.validation_start, args.margin_model)
     november(base_dir, out_dir, args.margin_model, best_epoch)

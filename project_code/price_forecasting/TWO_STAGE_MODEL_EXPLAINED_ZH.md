@@ -398,11 +398,10 @@ MAE 是逐半小时绝对误差的平均：$\mathrm{MAE}=\frac1N\sum_t |\hat p_t
 从 BESS 项目根目录运行，确保当前 Python 环境已有 `torch`、`pandas`、`numpy`、`PyYAML`、`scikit-learn` 和 `matplotlib`：
 
 ```powershell
-python project_code/price_forecasting/train.py
 python project_code/price_forecasting/margin_expert.py
 ```
 
-两条命令现在都从 [`config.yaml`](config.yaml) 读取 `split.validation_start`（9 月 16 日）和 `runs` 中的结果目录；`split.test_start` 指定 10 月回测起点。第一条训练四价 TCN，并保存 10 月回测和 11 月独立重训结果；第二条默认训练**一输出余量 TCN**，读取第一条保存的四价预测，执行紧缺切换、评估并导出 11 月结果。已有第一条的完整输出时，只运行第二条即可。若改动切分日期，请同时改动 `runs` 目录名，以免覆盖之前的实验。较快的 Ridge 余量对照可运行：
+也可以直接打开 `margin_expert.py`，点击 VS Code 的 Run。它从 [`config.yaml`](config.yaml) 读取 `split.validation_start`（9 月 16 日）和 `runs` 中的结果目录；`split.test_start` 指定 10 月回测起点。如果四价 TCN 的完整结果不存在或时间切分不同，它会先自动运行 `train.py`；否则复用已保存的四价结果。随后它训练**一输出余量 TCN**、执行紧缺切换、评估并导出 11 月结果。若想主动重训四价模型，可以先运行 `python project_code/price_forecasting/train.py`。改动切分日期时，请同时改动 `runs` 目录名，以免覆盖之前的实验。较快的 Ridge 余量对照可运行：
 
 ```powershell
 python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m

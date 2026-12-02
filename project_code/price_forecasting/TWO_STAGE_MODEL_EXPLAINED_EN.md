@@ -400,11 +400,10 @@ The design also has known modeling limits: **only six negative-margin training e
 From the BESS repository root, in a Python environment with PyTorch, NumPy, pandas, PyYAML, scikit-learn, and Matplotlib:
 
 ```powershell
-python project_code/price_forecasting/train.py
 python project_code/price_forecasting/margin_expert.py
 ```
 
-Both commands now read the September 16 validation start and their run names from [`config.yaml`](config.yaml). Its `split.test_start` fixes the October backtest start. The first command trains the four-price baseline and performs the separate November refit. The second command, by default, trains the **one-output margin TCN**, combines it with the saved four-price predictions, evaluates September/October, and exports November. If the baseline output already exists, only the second command is needed. To run the faster Ridge margin control instead:
+You can also open `margin_expert.py` in VS Code and click Run. It reads the September 16 validation start and both run names from [`config.yaml`](config.yaml); `split.test_start` fixes the October backtest start. If the saved four-price baseline is absent or uses another split, it runs `train.py` first. Otherwise it reuses that baseline. It then trains the **one-output margin TCN**, combines both models' predictions, evaluates September/October, and exports November. To deliberately retrain the four-price baseline yourself, run `python project_code/price_forecasting/train.py` first. To run the faster Ridge margin control instead:
 
 ```powershell
 python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m

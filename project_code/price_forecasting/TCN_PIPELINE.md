@@ -17,7 +17,7 @@ To compare training/validation durations with October fixed as the test set, use
 
 For the separate severe reserve-price warning experiment and its November risk-score output, see [SCARCITY_DETECTOR_EXPERIMENT.md](SCARCITY_DETECTOR_EXPERIMENT.md). Its warnings do not modify the four TCN price forecasts.
 
-For the **price-changing** capacity-margin second stage, run `python project_code/price_forecasting/margin_expert.py` after the `split_2p5m_0p5m` TCN run. By default it trains a separate one-output margin TCN and saves adjusted four-price predictions, metrics, checkpoints, and plots to `outputs/margin_tcn_expert_2p5m/`. The Ridge control is available with `--margin-model ridge --run-name margin_expert_2p5m`. See [PRICE_MODEL_IMPROVEMENT_LOG.md](PRICE_MODEL_IMPROVEMENT_LOG.md) for exact results, forward-event failures, and the November outcome.
+For the **price-changing** capacity-margin experiment, open `margin_expert.py` and click Run, or execute `python project_code/price_forecasting/margin_expert.py`. If the configured four-price baseline is missing or uses another split, this script runs `train.py` first. Otherwise it reuses the saved baseline. It then trains a separate one-output margin TCN and saves adjusted four-price predictions, metrics, checkpoints, and plots to `outputs/margin_tcn_expert_2p5m/`. When VS Code launches the repository `.venv` from an active Conda terminal, the script restarts under that Conda environment before importing PyTorch. The Ridge control is available with `--margin-model ridge --run-name margin_expert_2p5m`. See [PRICE_MODEL_IMPROVEMENT_LOG.md](PRICE_MODEL_IMPROVEMENT_LOG.md) for exact results, forward-event failures, and the November outcome.
 
 ## Inputs and targets
 
