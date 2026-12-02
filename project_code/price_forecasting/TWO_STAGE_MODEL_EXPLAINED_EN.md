@@ -31,7 +31,11 @@ The model makes its decision **two hours before** the target period. For example
 | Realized clearing prices | The four prices being predicted | No; these are training/evaluation labels |
 | `raw_capacity_margin_mw` | Post-clearing capacity-margin field | No; an auxiliary training/evaluation label only |
 
-Intuitively, a positive capacity margin means more supply headroom, while a negative margin suggests a shortage. The exact market-rule formula for the supplied `raw_capacity_margin_mw` has **not** been established from the competition documents; the model uses it as an empirically useful auxiliary target. In the current training fold, there are only **six negative-margin half-hours**, and Primary is near 750 in all six. That association motivates the scarcity expert, but it is not a universal electricity-market law.
+Think of capacity margin as **remaining supply headroom**, measured in MW. A power system must serve demand and maintain operating reserves for reliability; [EMA describes both requirements](https://www.ema.gov.sg/regulations-licences/regulations/market-operations/market-activities). For intuition only, imagine 100 MW available, 90 MW used by customers, and a desired 20 MW reserve. The customers are supplied, but only 10 MW remains for reserve: a 10 MW reserve shortfall. **A negative margin need not mean customers lost power.** This is an illustration, **not** the verified formula for the competition field.
+
+The synthetic data make this distinction concrete. At **00:00 on 1 July**, `raw_capacity_margin_mw` is **+1,962.434 MW**, `unserved_energy_mw` and `unmet_primary_mw` are both zero, and Primary costs **2.96 S$/MWh equivalent**. At **13:00 on 9 July**, the raw margin is **−69.307 MW** and unmet Primary is **69.307 MW**, while **unserved energy remains zero**; Primary costs **750 S$/MWh equivalent**. Thus this dataset's negative margin coincides with a reserve shortage and high price in that example, not a customer blackout.
+
+The exact calculation of `raw_capacity_margin_mw` has **not** been established from the competition documents; it must not be equated with EMA's annual reserve-margin statistic. The model treats it as an empirical auxiliary target. Only **six negative-margin half-hours** fall in the current training fold through 15 September; the complete July–October price file contains **32**. The margin TCN predicts this target from pre-decision inputs, and only its *predicted* sign controls the price switch. This association is not a universal electricity-market law.
 
 ---
 
