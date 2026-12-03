@@ -512,6 +512,7 @@ def main() -> None:
         command = [sys.executable, str(HERE / "train.py"),
                    "--validation-start", args.validation_start,
                    "--run-name", args.base_run,
+                   "--seed", str(args.seed),
                    "--forecast-lead-hours", str(args.forecast_lead_hours)]
         if args.backtest_only:
             command.append("--backtest-only")

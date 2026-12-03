@@ -354,12 +354,15 @@ def main():
     parser.add_argument("--export-only", action="store_true")
     parser.add_argument("--refit-only", action="store_true")
     parser.add_argument("--skip-plots", action="store_true")
+    parser.add_argument("--seed", type=int, help="Override the training seed for a controlled comparison")
     parser.add_argument("--condition-current", action="store_true",
                         help="Modulate TCN history with current-period forecast features")
     parser.add_argument("--forecast-lead-hours", type=float,
                         default=config["data"]["forecast_lead_hours"],
                         help="Counterfactual decision lead; must match forecast issue time")
     args = parser.parse_args()
+    if args.seed is not None:
+        config["training"]["seed"] = args.seed
     config["data"]["forecast_lead_hours"] = args.forecast_lead_hours
     if args.condition_current:
         config["model"]["condition_current"] = True
@@ -443,7 +446,7 @@ def main():
     pd.DataFrame(metrics).to_csv(OUTPUT_DIR / "metrics.csv", index=False)
     if not args.backtest_only:
         predict_november(model, scales, device).to_csv(OUTPUT_DIR / "november_predictions_pre_refit.csv", index=False)
-    meta = {"best_epoch": best_epoch, "best_valid_huber": best_loss,
+    meta = {"best_epoch": best_epoch, "best_valid_huber": best_loss, "seed": config["training"]["seed"],
             "condition_current": bool(config["model"].get("condition_current", False)),
             "device": str(device), "input_columns": scales["input_columns"],
             "price_columns": PRICE_COLUMNS, "forecast_lead_hours": scales["forecast_lead_hours"],
