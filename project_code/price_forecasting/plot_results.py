@@ -23,7 +23,9 @@ if "ema" in sys.argv[2:]:
 
 def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> None:
     """Compare the four observed and predicted prices for one time span."""
-    fig, axes = plt.subplots(4, 1, figsize=(15, 9), sharex=True, layout="constrained")
+    closeup = scale == "spike"
+    fig, axes = plt.subplots(4, 1, figsize=(11, 11) if closeup else (15, 9),
+                             sharex=True, layout="constrained")
     for ax, market, price_column in zip(axes, NAMES, PRICE_COLUMNS):
         ax.plot(frame["period_sgt"], frame[f"actual_{price_column}"],
                 lw=1.2, label="Actual")
@@ -33,12 +35,20 @@ def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> No
                     lw=1.0, ls="--", color="tab:gray", label=BASE_LABEL)
         ax.plot(frame["period_sgt"], frame[f"predicted_{price_column}"],
                 lw=1.2, label=EXPERT_LABEL if baseline_column in frame else "Predicted")
-        ax.set_ylabel(f"{market.title()}\nS$/MWh")
+        unit = "S$/MWh eq." if closeup and market != "energy" else "S$/MWh"
+        ax.set_ylabel(f"{market.title()}\n{unit}")
         ax.grid(alpha=0.25)
-        ax.legend(loc="upper right", ncol=2)
+        if not closeup:
+            ax.legend(loc="upper right", ncol=2)
 
     timezone = frame["period_sgt"].dt.tz
-    if scale == "daily":
+    if closeup:
+        axes[-1].set_xlim(frame["period_sgt"].iloc[0], frame["period_sgt"].iloc[-1])
+        axes[-1].xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 3), tz=timezone))
+        axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%d %b\n%H:%M", tz=timezone))
+        axes[0].legend(loc="lower center", bbox_to_anchor=(0.5, 1.015),
+                       ncol=3, frameon=False)
+    elif scale == "daily":
         start = frame["period_sgt"].iloc[0].normalize()
         axes[-1].set_xlim(start, start + pd.Timedelta(days=1))
         axes[-1].xaxis.set_major_locator(mdates.HourLocator(byhour=range(0, 24, 3), tz=timezone))
@@ -51,7 +61,7 @@ def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> No
         axes[-1].xaxis.set_major_formatter(mdates.DateFormatter("%d %b", tz=timezone))
     axes[-1].set_xlabel("Singapore time")
     fig.suptitle(title)
-    fig.savefig(path, dpi=150)
+    fig.savefig(path, dpi=180 if closeup else 150)
     plt.close(fig)
 
 
@@ -98,10 +108,28 @@ def plot_metrics_table() -> None:
     plt.close(fig)
 
 
-def main() -> None:
-    plot_metrics_table()
+def read_predictions() -> pd.DataFrame:
     frame = pd.read_csv(OUT / "test_predictions.csv")
     frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
+    return frame
+
+
+def plot_spike_closeup(frame: pd.DataFrame) -> None:
+    """Focus on the October 12 afternoon spike and the next morning's pulses."""
+    start = pd.Timestamp("2026-10-12 12:00", tz="Asia/Singapore")
+    end = pd.Timestamp("2026-10-13 10:00", tz="Asia/Singapore")
+    event = frame.loc[frame["period_sgt"].between(start, end)]
+    if event.empty:
+        return
+    folder = OUT / "waveforms"
+    folder.mkdir(parents=True, exist_ok=True)
+    plot_waveform(event, folder / "october_12_13_spike_closeup.png",
+                  "October 12–13 | Four-market spike close-up", "spike")
+
+
+def main() -> None:
+    plot_metrics_table()
+    frame = read_predictions()
     loss_path = OUT / "loss_history.csv"
     if loss_path.exists():
         loss = pd.read_csv(loss_path)
@@ -117,6 +145,7 @@ def main() -> None:
         plt.close(fig)
 
     waveforms = plot_all_waveforms(frame, f"October backtest | {BASE_LABEL} versus {EXPERT_LABEL}")
+    plot_spike_closeup(frame)
     event_day = frame.loc[frame["period_sgt"].dt.date == pd.Timestamp("2026-10-12").date()]
     plot_waveform(event_day, waveforms / "2026-10-12.png", "October 12 | price spike", "daily")
     event_week = frame.loc[(frame["period_sgt"] >= pd.Timestamp("2026-10-12", tz="Asia/Singapore"))
