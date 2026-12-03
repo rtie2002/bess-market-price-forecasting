@@ -21,6 +21,8 @@ SHARED = "shared" in sys.argv[2:] or SHARED_RAW
 BASE_LABEL = ("Shared TCN base price" if SHARED_RAW else "Three-model baseline") if SHARED else (
     "1h two-stage" if COMBINED else "TCN")
 EXPERT_LABEL = "Shared TCN" if SHARED else ("Combined" if COMBINED else "Margin expert")
+if "ema" in sys.argv[2:]:
+    BASE_LABEL, EXPERT_LABEL = "Raw weights", "EMA weights"
 
 
 def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> None:

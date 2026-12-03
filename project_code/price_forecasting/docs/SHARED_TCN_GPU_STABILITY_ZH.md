@@ -57,3 +57,20 @@ Energy 的分开 / 共享 MAE 在种子 11 为 **15.915 / 15.770**，种子 27 �
 分开版平均用时 **101.9 秒**，共享版 **47.2 秒**，共享版约少用 **54%** 时间。在这三组配对回测中，共享版更适合同时重视四市场、尖峰与训练成本的目标。只优化 Energy 整体 MAE 时，分开版的平均值略低。三个种子共用同一个 10 月，不能用于证明跨月份泛化。
 
 [配对分数](../outputs/paired_gpu_comparison/paired_metrics.csv) · [均值和标准差](../outputs/paired_gpu_comparison/mean_and_std.csv) · [配对图](../outputs/paired_gpu_comparison/paired_mae.png) · [种子 11 波形](../outputs/paired_gpu_comparison/seed_11_october_13.png) · [种子 27 波形](../outputs/paired_gpu_comparison/seed_27_october_13.png) · [种子 99 波形](../outputs/paired_gpu_comparison/seed_99_october_13.png)
+
+## 训练稳定性：初始化、权重平均与 checkpoint 选择
+
+需要分别评估三件事：相同设置能否复现一次训练，不同种子能否得到接近的尖峰表现，以及整场未见事件能否预测。原 CPU 权重在训练机 CUDA 推理时复现了 16.44，支持将本次差异定位到训练产生的权重。确定性模式用于复现排查。固定 PyTorch、CUDA、cuDNN、设备、种子和数据顺序有助于比较，但固定 seed 并不保证默认 CUDA 算法可复现，也不保证模型能泛化。部署时保存和复用已经过评估的 checkpoint、缩放参数、输入列顺序和尖峰阈值。 [PyTorch 2.6 可复现性说明](https://docs.pytorch.org/docs/2.6/notes/randomness.html)
+
+### Kaiming 是对照项
+
+当前 TCN 中的 `Conv1d` 和 `Linear` 使用 PyTorch 自带的初始化。2.6.0 源码确实调用 `kaiming_uniform_`，但用的是 `a=sqrt(5)`。这个默认调用相当于从 `[-1/sqrt(fan_in), +1/sqrt(fan_in)]` 采样，和显式为 ReLU 配置的 He 初始化有区别。Kaiming 控制训练开始时各层信号的尺度，现有回测未显示训练发散。它是否改善最终尖峰表现仍需实测。较干净的对照是只对紧接 ReLU 的卷积和隐藏线性层应用 `kaiming_normal_(..., mode="fan_in", nonlinearity="relu")`，回归输出层保留原初始化。 [He 等人的 ICCV 论文](https://openaccess.thecvf.com/content_iccv_2015/html/He_Delving_Deep_into_ICCV_2015_paper.html) · [PyTorch 2.6 卷积源码](https://github.com/pytorch/pytorch/blob/v2.6.0/torch/nn/modules/conv.py) · [线性层源码](https://github.com/pytorch/pytorch/blob/v2.6.0/torch/nn/modules/linear.py)
+
+### 优先验证的变化
+
+1. **先补时间验证。** 用历史事件建立按时间向前的整场留出折，checkpoint、阈值和任何超参数都只从更早的数据确定。完整事件作为验证单位，普通时段误报也单独记录。9 月验证折没有负余量，当前的联合 Huber 最小值主要衡量普通时段误差。10 月已经反复用于诊断，不能再视为一次从未看过的最终评估。 [Lago 等人，Applied Energy 电价预测基准](https://research.tudelft.nl/en/publications/forecasting-day-ahead-electricity-prices-a-review-of-state-of-the)
+2. **先在同一条 GPU 训练轨迹里比较 EMA。** 保留当前 AdamW、初始化和损失。在训练更新后维护一套指数平均权重，与普通 checkpoint 在相同种子、相同留出事件上比较。EMA 只导出一套权重，推理仍用一个 TCN。初始对照可预定每次 optimizer update 用 `beta=0.99`，充分预热后开始；0.99 在此只是实验设置，按 epoch 更新时不能沿用相同含义。SWA 是另一种权重平均方案，可以晚一步单独测试。 [EMA 研究，TMLR](https://mlanthology.org/tmlr/2024/moralesbrotons2024tmlr-exponential/) · [SWA 原论文](https://proceedings.mlr.press/r16/izmailov18a.html) · [PyTorch AveragedModel](https://docs.pytorch.org/docs/main/generated/torch.optim.swa_utils.AveragedModel.html)
+3. **再看两个任务是否拉扯共享层。** 当前用四价的平均 Huber 与余量 Huber 等权相加。损失等权并不保证共享层的两组梯度幅度相等。记录这两组梯度的范数与余弦相似度。如果幅度长期失衡，再试 GradNorm；如果在关键训练批次里经常方向相反，再试 PCGrad。单次或少量负余弦不能证明梯度冲突是本项目漏检的原因。 [GradNorm 原论文](https://proceedings.mlr.press/v80/chen18a.html) · [PCGrad 原论文](https://proceedings.neurips.cc/paper/2020/hash/3fe78a8acf5fda99de95303940a2420c-Abstract.html)
+4. **单独处理 0 MW 附近的不确定性。** 如果 EMA 仍在接近 0 MW 时反复翻转，可以加入余量分位数头或单独输出紧缺风险，先用历史留出事件验证校准与误报。一旦需要把风险变成实际点价格或投标决策，按评价指标和错判成本选择策略。简单概率加权平均可能把极端尖峰压成中间价格。 [澳大利亚电价尖峰概率预测研究](https://doi.org/10.1016/j.ijforecast.2023.12.003)
+
+每轮以相同 GPU 种子成对比较，记录市场 MAE、尖峰 MAE、负余量检出、误报、训练时间和种子间波动。先验证 EMA 可以降低波动或减少漏报，再改 Kaiming、损失权重或门控。当前研究没有验证 EMA、显式 He 初始化或梯度修正对这套 BESS 模型的收益。

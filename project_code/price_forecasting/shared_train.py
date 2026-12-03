@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import torch
 from torch import nn
+from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from torch.utils.data import DataLoader, Dataset
 import yaml
 
@@ -59,7 +60,7 @@ def fit_scale(values):
     return center, np.where(width == 0, 1.0, width)
 
 
-def run_epoch(model, loader, device, loss_fn, optimizer=None, margin_boundary=None):
+def run_epoch(model, loader, device, loss_fn, optimizer=None, margin_boundary=None, ema=None):
     model.train(optimizer is not None)
     total = 0.0
     with torch.set_grad_enabled(optimizer is not None):
@@ -81,6 +82,8 @@ def run_epoch(model, loader, device, loss_fn, optimizer=None, margin_boundary=No
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
+                if ema is not None:
+                    ema.update_parameters(model)
             total += loss.item() * len(target)
     return total / len(loader.dataset)
 
@@ -104,6 +107,43 @@ def build_model(config, features, latest_count, device):
 def make_optimizer(model, settings):
     return torch.optim.AdamW(model.parameters(), lr=settings["learning_rate"],
                              weight_decay=settings["weight_decay"])
+
+
+def predict(model, loader, device):
+    model.eval()
+    with torch.no_grad():
+        return np.concatenate([
+            model(history.to(device), current.to(device), update.to(device)).cpu().numpy()
+            for history, current, update, _ in loader
+        ])
+
+
+def save_ema_comparison(out, periods, actual, raw_prices, ema_prices, ema_margin,
+                        margin_truth, thresholds, raw_gate, ema_gate, details):
+    frame = pd.DataFrame({"period_sgt": periods, "predicted_capacity_margin_mw": ema_margin,
+                          "margin_expert_activated": ema_gate})
+    rows = []
+    for k, name in enumerate(PRICE_COLUMNS):
+        frame[f"actual_{name}"] = actual[:, k]
+        frame[f"baseline_{name}"] = raw_prices[:, k]
+        frame[f"predicted_{name}"] = ema_prices[:, k]
+        spike = actual[:, k] >= thresholds[k]
+        for method, prices, gate in (("Raw weights", raw_prices, raw_gate), ("EMA weights", ema_prices, ema_gate)):
+            error = prices[:, k] - actual[:, k]
+            rows.append({"split": "test", "market": name, "method": method,
+                         "mae_sgd_mwh": np.abs(error).mean(),
+                         "rmse_sgd_mwh": np.sqrt(np.mean(error**2)),
+                         "spike_mae_sgd_mwh": np.abs(error[spike]).mean(),
+                         "train_p99_threshold": thresholds[k],
+                         "caught": int((margin_truth & gate).sum()),
+                         "false_alarms": int((~margin_truth & gate).sum())})
+    report = out / "ema_comparison"
+    report.mkdir(exist_ok=True)
+    frame.to_csv(report / "test_predictions.csv", index=False)
+    summary = pd.DataFrame(rows)
+    summary.to_csv(report / "metrics.csv", index=False)
+    (report / "settings.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
+    print(summary.to_string(index=False), flush=True)
 
 
 def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_gain=0.0):
@@ -198,10 +238,14 @@ def main():
                         help="Require deterministic PyTorch operations within this environment")
     parser.add_argument("--margin-near-zero-weight", type=float, default=0.0,
                         help="Extra training weight for margin labels near the 0 MW switch")
+    parser.add_argument("--ema-decay", type=float, help="Compare step-wise EMA with the raw checkpoint on October")
     parser.add_argument("--backtest-only", action="store_true")
     parser.add_argument("--refit-only", action="store_true",
                         help="Run only the November refit using the saved selected epoch")
     args = parser.parse_args()
+    if args.ema_decay is not None and (not 0 < args.ema_decay < 1 or not args.backtest_only
+                                       or args.refit_only):
+        parser.error("--ema-decay requires --backtest-only and a decay strictly between zero and one")
     if not np.isfinite(args.margin_near_zero_weight) or args.margin_near_zero_weight < 0:
         parser.error("--margin-near-zero-weight must be finite and nonnegative")
     if args.deterministic:
@@ -253,6 +297,10 @@ def main():
     model = build_model(config, len(scales["input_columns"]), latest.shape[1], device)
     optimizer = make_optimizer(model, training)
     loss_fn = nn.HuberLoss(delta=training["huber_delta"])
+    ema = (AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(args.ema_decay))
+           if args.ema_decay is not None else None)
+    ema_warmup = 5
+    best_ema_loss, best_ema_epoch = float("inf"), 0
     records = []
     best_loss, best_epoch = float("inf"), 0
     gain = args.margin_near_zero_weight
@@ -260,9 +308,19 @@ def main():
     started = perf_counter()
     print(f"Training one shared model on {device}", flush=True)
     for epoch in range(1, training["max_epochs"] + 1):
-        train_loss = run_epoch(model, loaders["train"], device, loss_fn, optimizer, boundary)
+        active_ema = ema if epoch > ema_warmup else None
+        train_loss = run_epoch(model, loaders["train"], device, loss_fn, optimizer, boundary, active_ema)
         valid_loss = run_epoch(model, loaders["valid"], device, loss_fn)
-        records.append({"epoch": epoch, "train_huber": train_loss, "valid_huber": valid_loss})
+        row = {"epoch": epoch, "train_huber": train_loss, "valid_huber": valid_loss}
+        if active_ema is not None:
+            # The second validation iterator must not shift the next training shuffle.
+            with torch.random.fork_rng(devices=[]):
+                ema_loss = run_epoch(ema, loaders["valid"], device, loss_fn)
+            row["ema_valid_huber"] = ema_loss
+            if ema_loss < best_ema_loss:
+                best_ema_loss, best_ema_epoch = ema_loss, epoch
+                torch.save(ema.module.state_dict(), out / "best_ema_model.pt")
+        records.append(row)
         if valid_loss < best_loss:
             best_loss, best_epoch = valid_loss, epoch
             torch.save(model.state_dict(), out / "best_model.pt")
@@ -273,12 +331,7 @@ def main():
     elapsed = perf_counter() - started
     pd.DataFrame(records).to_csv(out / "loss_history.csv", index=False)
     model.load_state_dict(torch.load(out / "best_model.pt", map_location=device, weights_only=True))
-    model.eval()
-    with torch.no_grad():
-        prediction = np.concatenate([
-            model(history.to(device), current.to(device), update.to(device)).cpu().numpy()
-            for history, current, update, _ in loaders["test"]
-        ])
+    prediction = predict(model, loaders["test"], device)
     fit_prices = scales["inverse_prices"](windows["train"].targets[fit].numpy())
     test = windows["test"].indices
     actual = scales["inverse_prices"](windows["test"].targets[test].numpy())
@@ -334,6 +387,19 @@ def main():
     (out / "settings.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
     print(summary.to_string(index=False), flush=True)
     print(json.dumps(details, indent=2), flush=True)
+    if ema is not None:
+        if not best_ema_epoch:
+            raise RuntimeError("Training ended before EMA warmup completed")
+        ema.module.load_state_dict(torch.load(out / "best_ema_model.pt", map_location=device,
+                                             weights_only=True))
+        ema_prediction = predict(ema.module, loaders["test"], device)
+        ema_prices = scales["inverse_prices"](ema_prediction[:, :4])
+        ema_margin = ema_prediction[:, 4] * margin_width + margin_center
+        ema_final, ema_gate = adjust_prices(ema_prices, ema_margin, severe_prices)
+        save_ema_comparison(out, periods, actual, final, ema_final, ema_margin, scarce,
+                            np.percentile(fit_prices, 99, axis=0), triggered, ema_gate,
+                            dict(details, ema_decay=args.ema_decay, ema_warmup_epochs=ema_warmup,
+                                 best_ema_epoch=best_ema_epoch, best_ema_valid_huber=best_ema_loss))
     if not args.backtest_only:
         refit_november(config, raw, margin, scales, best_epoch, device, out, gain)
 
