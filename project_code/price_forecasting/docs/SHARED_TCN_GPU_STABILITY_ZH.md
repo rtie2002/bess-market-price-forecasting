@@ -38,3 +38,22 @@
 历史 GPU 运行和种子 42 复跑使用相同默认种子，都选到第 42 个 epoch，Energy MAE 依然从 18.80 变到 16.24。说明在这一环境中，固定种子与选中 epoch 仍不足以保证逐时段尖峰一致。确定性 CUDA 试跑执行明显更慢，在得到完整回测前停止，因而没有验证它的成绩或完整运行成本。
 
 近零加权对两个种子的结果方向不一致，暂不进入默认训练。下一轮应先用整场事件留出的滚动折来选择 checkpoint，再测试单次训练的权重平均能否减少余量在 0 MW 附近抖动。这两步需要用相同划分和多个 GPU 种子比较，10 月只作展示。
+
+## 新一轮配对比较：三模型与共享模型
+
+在同一台 RTX 4090 上预先指定种子 **11、27、99**。每个种子从头训练一次三模型方案和一次共享方案，不加载既有模型。两边使用原来的训练和验证切分口径、相同的 1,488 个十月目标时段、相同的逐市场 P99 阈值和 0 MW 切换。三模型内部保留 0.5h 价格模型和 1h 模型原有的标签可用边界。计时包含该方案的训练、验证、导出回测预测与子进程启动，不包含 11 月重训或绘图。
+
+在训练机的 `project_code/price_forecasting` 目录运行 `python -m experiments.paired_gpu_comparison`。脚本将结果写到 `outputs/paired_gpu_comparison`。运行 `python -m experiments.plot_paired_gpu_comparison` 生成比较图和每个种子的 10 月 13 日波形。
+
+| 市场 | 分开：整体 MAE | 共享：整体 MAE | 分开：尖峰 MAE | 共享：尖峰 MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Energy | **16.00** | 16.11 | 313.12 | **288.68** |
+| Primary | 2.65 | **2.15** | 95.49 | **76.43** |
+| Contingency | 5.78 | **5.27** | 221.64 | **201.60** |
+| Regulation | 6.31 | **5.81** | 237.89 | **217.93** |
+
+Energy 的分开 / 共享 MAE 在种子 11 为 **15.915 / 15.770**，种子 27 为 **16.663 / 16.659**，种子 99 为 **15.412 / 15.912**。因此分开版在 Energy 的三轮平均上领先 **0.12 S$/MWh**，但逐种子并非一致。共享版的四个市场尖峰 MAE 都更低。三轮共 78 个负余量判断机会，分开版检出 67 次、误报 4 次，共享版检出 69 次、误报 3 次；这是对同一批 26 个 10 月时段的重复预测。
+
+分开版平均用时 **101.9 秒**，共享版 **47.2 秒**，共享版约少用 **54%** 时间。在这三组配对回测中，共享版更适合同时重视四市场、尖峰与训练成本的目标。只优化 Energy 整体 MAE 时，分开版的平均值略低。三个种子共用同一个 10 月，不能用于证明跨月份泛化。
+
+[配对分数](../outputs/paired_gpu_comparison/paired_metrics.csv) · [均值和标准差](../outputs/paired_gpu_comparison/mean_and_std.csv) · [配对图](../outputs/paired_gpu_comparison/paired_mae.png) · [种子 11 波形](../outputs/paired_gpu_comparison/seed_11_october_13.png) · [种子 27 波形](../outputs/paired_gpu_comparison/seed_27_october_13.png) · [种子 99 波形](../outputs/paired_gpu_comparison/seed_99_october_13.png)
