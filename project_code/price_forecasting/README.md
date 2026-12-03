@@ -6,7 +6,7 @@ Open [run_forecast.py](run_forecast.py) in VS Code and click **Run Python File**
 python project_code/price_forecasting/run_forecast.py
 ```
 
-The default run combines saved November predictions and exports only the selected four-market forecast. Energy uses the four-vintage base price and the three-vintage scarcity decision. Primary, Contingency and Regulation use the three-vintage two-stage model.
+Every default run trains all three components of the selected pipeline from scratch: the 1h price TCN, the 0.5h price TCN, and the 1h capacity-margin TCN. It then saves the November forecast and October report. Energy uses the four-vintage base price and the three-vintage scarcity decision. Primary, Contingency and Regulation use the three-vintage two-stage model.
 
 | Location | Responsibility |
 | --- | --- |
@@ -27,7 +27,7 @@ The main reports are in `outputs/combined_forecast/`:
 - `metrics.csv` and `october_metrics_comparison.png` compare the combined forecasts with the 1h two-stage baseline.
 - `waveforms/` contains full-month, weekly, and daily October overlays.
 
-Run with `--train` when the required November model outputs are missing or you need to rebuild them. This can take several minutes. Run with `--backtest-only` to produce the separate October metrics and waveforms.
+The full training run can take several minutes and overwrites the previous outputs for these run names. Use `--export-only` to combine saved November predictions, or `--backtest-only` to train and produce only the October metrics and waveforms.
 
 ## Research scripts
 

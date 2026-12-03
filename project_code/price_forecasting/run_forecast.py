@@ -1,7 +1,6 @@
-"""Export the selected four-market November forecast from saved model outputs."""
+"""Train the selected four-market pipeline from scratch and export its November forecast."""
 
 import argparse
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -20,67 +19,18 @@ def command(script, *args):
     subprocess.run([sys.executable, str(HERE / script), *args], cwd=HERE, check=True)
 
 
-def read_settings(run, filename):
-    path = OUTPUTS / run / filename
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-
-
-def has_outputs(run, *names):
-    return all((OUTPUTS / run / name).is_file() for name in names)
-
-
-def prepare_price(run, lead, config, backtest_only):
-    import yaml
-
-    options = ["--run-name", run, "--forecast-lead-hours", str(lead), "--skip-plots"]
-    saved = read_settings(run, "model_metadata.json")
-    config_path = OUTPUTS / run / "config.yaml"
-    saved_config = (yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}) if config_path.is_file() else {}
-    cached = (saved.get("forecast_lead_hours") == lead
-              and saved.get("validation_start", "").startswith(config["split"]["validation_start"])
-              and saved.get("test_start", "").startswith(config["split"]["test_start"])
-              and not saved.get("condition_current", False)
-              and all(saved_config.get(key) == config[key] for key in ("model", "training", "split"))
-              and saved_config.get("data", {}).get("history_window_steps") == config["data"]["history_window_steps"]
-              and has_outputs(run, "best_model.pt", "loss_history.csv", "test_predictions.csv",
-                              "valid_predictions.csv", "metrics.csv"))
-    if not cached:
-        print(f"Training {run} ({lead:g}h)", flush=True)
-        command("train.py", *options, *(["--backtest-only"] if backtest_only else []))
-        return True
-    elif not backtest_only and not (
-        has_outputs(run, "november_predictions.csv", "november_model.pt")
-        and read_settings(run, "november_model_metadata.json").get("forecast_lead_hours") == lead
-    ):
-        print(f"Refitting {run} for November", flush=True)
-        command("train.py", *options, "--refit-only")
-    else:
-        print(f"Reusing {run}", flush=True)
-    return False
-
-
-def prepare_margin(config, backtest_only, price_retrained):
-    options = ["--run-name", MARGIN_1H, "--base-run", PRICE_1H,
-               "--forecast-lead-hours", "1", "--skip-plots"]
-    saved = read_settings(MARGIN_1H, "backtest_settings.json")
-    price = read_settings(PRICE_1H, "model_metadata.json")
-    retrain = (
-        price_retrained
-        or saved.get("validation_start") != config["split"]["validation_start"]
-        or not saved.get("test_start", "").startswith(config["split"]["test_start"])
-        or Path(saved.get("base_run", "").replace("\\", "/")).name != PRICE_1H
-        or saved.get("input_columns") != price["input_columns"]
-        or not has_outputs(MARGIN_1H, "test_predictions.csv", "metrics.csv")
-    )
-    if retrain:
-        print("Training the 1h margin model", flush=True)
-        command("margin_expert.py", *options, "--backtest-only")
-    if not backtest_only and (retrain or not (
-        has_outputs(MARGIN_1H, "november_predictions.csv", "margin_tcn_november.pt")
-        and read_settings(MARGIN_1H, "november_settings.json").get("forecast_lead_hours") == 1.0
-    )):
-        print("Refitting the 1h margin model for November", flush=True)
-        command("margin_expert.py", *options, "--refit-only")
+def train_best_pipeline(backtest_only):
+    # Omit each child's export/refit-only flags so it fits fresh weights.
+    options = ["--skip-plots"]
+    if backtest_only:
+        options.append("--backtest-only")
+    print("[1/3] Training the 1h price model", flush=True)
+    command("train.py", "--run-name", PRICE_1H, "--forecast-lead-hours", "1", *options)
+    print("[2/3] Training the 0.5h price model", flush=True)
+    command("train.py", "--run-name", PRICE_05H, "--forecast-lead-hours", "0.5", *options)
+    print("[3/3] Training the 1h capacity-margin model", flush=True)
+    command("margin_expert.py", "--run-name", MARGIN_1H, "--base-run", PRICE_1H,
+            "--forecast-lead-hours", "1", *options)
 
 
 def load_forecast(run, filename):
@@ -98,10 +48,10 @@ def export_best():
 
     filename = "november_predictions.csv"
     missing = [str(OUTPUTS / run / filename) for run in (MARGIN_1H, PRICE_05H)
-               if not has_outputs(run, filename)]
+               if not (OUTPUTS / run / filename).is_file()]
     if missing:
         raise SystemExit("Missing saved November forecasts:\n  " + "\n  ".join(missing)
-                         + "\nRun run_forecast.py --train once to generate them.")
+                         + "\nRun run_forecast.py without --export-only to generate them.")
 
     november = load_forecast(MARGIN_1H, filename)
     latest = load_forecast(PRICE_05H, filename)
@@ -157,33 +107,28 @@ def combine_backtest(out):
     metrics.to_csv(out / "metrics.csv", index=False)
     print(metrics[["market", "method", "mae_sgd_mwh", "spike_mae_sgd_mwh"]].to_string(index=False))
 
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--train", action="store_true", help="Build missing models and forecasts before exporting")
-    mode.add_argument("--backtest-only", action="store_true", help="Generate the October comparison only")
+    mode.add_argument("--train", action="store_true", help="Train from scratch and export (the default)")
+    mode.add_argument("--backtest-only", action="store_true", help="Train from scratch for the October comparison only")
+    mode.add_argument("--export-only", action="store_true", help="Combine previously saved November forecasts")
     parser.add_argument("--skip-plots", action="store_true")
     args = parser.parse_args()
     conda_prefix = os.environ.get("CONDA_PREFIX")
     if conda_prefix and ".venv" in Path(sys.executable).parts:
         conda_python = Path(conda_prefix) / "python.exe"
         if conda_python.is_file():
-            subprocess.run([str(conda_python), __file__, *sys.argv[1:]], check=True)
-            return
+            raise SystemExit(subprocess.call([str(conda_python), __file__, *sys.argv[1:]]))
 
-    if not (args.train or args.backtest_only):
+    if args.export_only:
         export_best()
         return
 
-    import yaml
-
-    config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
-    retrained_1h = prepare_price(PRICE_1H, 1.0, config, args.backtest_only)
-    prepare_price(PRICE_05H, 0.5, config, args.backtest_only)
-    prepare_margin(config, args.backtest_only, retrained_1h)
-    if args.train:
+    train_best_pipeline(args.backtest_only)
+    if not args.backtest_only:
         export_best()
-        return
     OUT.mkdir(parents=True, exist_ok=True)
     combine_backtest(OUT)
     if not args.skip_plots:
