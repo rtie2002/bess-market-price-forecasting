@@ -76,34 +76,32 @@ def plot_all_waveforms(frame: pd.DataFrame, title: str) -> Path:
     return waveforms
 
 
-def main() -> None:
-    metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test'")
-    frame = pd.read_csv(OUT / "test_predictions.csv")
-    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
-    rows = []
-    for label, market in zip(NAMES, PRICE_COLUMNS):
-        threshold = metrics.loc[metrics["market"] == market, "train_p99_threshold"].iloc[0]
-        actual = frame[f"actual_{market}"]
-        spike = actual >= threshold
-        for method, column in ((BASE_LABEL, f"baseline_{market}"),
-                               (EXPERT_LABEL, f"predicted_{market}")):
-            error = frame[column] - actual
-            rows.append([label.title(), method, f"{error.abs().mean():.2f}",
-                         f"{(error.pow(2).mean())**0.5:.2f}",
-                         f"{error[spike].abs().mean():.2f}"])
-    fig, ax = plt.subplots(figsize=(10, 3.3))
+def plot_metrics_table() -> None:
+    """Show only the forecast produced by the selected checkpoint."""
+    method = "EMA weights" if "ema" in sys.argv[2:] else "Shared TCN"
+    columns = ["mae_sgd_mwh", "rmse_sgd_mwh", "spike_mae_sgd_mwh"]
+    metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test' and method == @method")
+    market_scores = metrics.set_index("market", verify_integrity=True).loc[list(PRICE_COLUMNS), columns]
+    rows = [[label.title(), *[f"{value:.2f}" if pd.notna(value) else "—" for value in scores]]
+            for label, scores in zip(NAMES, market_scores.itertuples(index=False, name=None))]
+    fig, ax = plt.subplots(figsize=(8.4, 2.05))
     ax.axis("off")
     table = ax.table(cellText=rows,
-                     colLabels=["Market", "Method", "MAE", "RMSE", "Spike MAE"],
-                     colWidths=[0.19, 0.25, 0.17, 0.17, 0.22],
+                     colLabels=["Market", "MAE", "RMSE", "Spike MAE"],
+                     colWidths=[0.28, 0.24, 0.24, 0.24],
                      bbox=[0, 0, 1, 0.87], cellLoc="center")
     table.auto_set_font_size(False)
-    table.set_fontsize(10)
-    ax.set_title("October backtest | S$/MWh | spikes above training P99", pad=3)
+    table.set_fontsize(11)
+    ax.set_title(f"{method} | October backtest | S$/MWh", pad=3)
     fig.savefig(OUT / "october_metrics_comparison.png", dpi=170,
                 bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
 
+
+def main() -> None:
+    plot_metrics_table()
+    frame = pd.read_csv(OUT / "test_predictions.csv")
+    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
     loss_path = OUT / "loss_history.csv"
     if loss_path.exists():
         loss = pd.read_csv(loss_path)
