@@ -73,4 +73,25 @@ Energy 的分开 / 共享 MAE 在种子 11 为 **15.915 / 15.770**，种子 27 �
 3. **再看两个任务是否拉扯共享层。** 当前用四价的平均 Huber 与余量 Huber 等权相加。损失等权并不保证共享层的两组梯度幅度相等。记录这两组梯度的范数与余弦相似度。如果幅度长期失衡，再试 GradNorm；如果在关键训练批次里经常方向相反，再试 PCGrad。单次或少量负余弦不能证明梯度冲突是本项目漏检的原因。 [GradNorm 原论文](https://proceedings.mlr.press/v80/chen18a.html) · [PCGrad 原论文](https://proceedings.neurips.cc/paper/2020/hash/3fe78a8acf5fda99de95303940a2420c-Abstract.html)
 4. **单独处理 0 MW 附近的不确定性。** 如果 EMA 仍在接近 0 MW 时反复翻转，可以加入余量分位数头或单独输出紧缺风险，先用历史留出事件验证校准与误报。一旦需要把风险变成实际点价格或投标决策，按评价指标和错判成本选择策略。简单概率加权平均可能把极端尖峰压成中间价格。 [澳大利亚电价尖峰概率预测研究](https://doi.org/10.1016/j.ijforecast.2023.12.003)
 
-每轮以相同 GPU 种子成对比较，记录市场 MAE、尖峰 MAE、负余量检出、误报、训练时间和种子间波动。先验证 EMA 可以降低波动或减少漏报，再改 Kaiming、损失权重或门控。当前研究没有验证 EMA、显式 He 初始化或梯度修正对这套 BESS 模型的收益。
+每轮以相同 GPU 种子成对比较，记录市场 MAE、尖峰 MAE、负余量检出、误报、训练时间和种子间波动。先验证 EMA 能否降低波动或减少漏报，再改 Kaiming、损失权重或门控。显式 He 初始化和梯度修正在这套 BESS 模型上仍未测试。
+
+## GPU 实测：同一条训练轨迹上的普通权重与 EMA
+
+固定种子 11、27、99，在 RTX 4090 上每个种子训练一次共享 TCN。普通权重沿用原训练路径，EMA 在 5 个 epoch 预热后以 `beta=0.99` 每次优化器更新取一个平均。普通和 EMA 分别按原验证损失选 checkpoint；训练停止规则沿用普通权重，因此两者面对同一训练预算，没有使用 10 月选择 checkpoint。没有更改初始化、损失或 0 MW 切换规则。
+
+| 市场 | 普通权重整体 MAE | EMA 整体 MAE | 普通权重尖峰 MAE | EMA 尖峰 MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Energy | 17.14 | **16.64** | 331.86 | **315.96** |
+| Primary | 2.98 | **2.65** | 108.18 | **95.47** |
+| Contingency | 6.10 | **5.77** | 234.97 | **221.59** |
+| Regulation | 6.64 | **6.30** | 251.24 | **237.85** |
+
+Energy MAE 分别为种子 11 的 **17.60 → 17.70**、种子 27 的 **17.94 → 16.33**、种子 99 的 **15.89 → 15.89**。三次共 78 个负余量判断机会，检出从 **63/78** 上升到 **65/78**，误报两边均为 **2** 次。Energy 整体 MAE 的跨种子样本标准差从 **1.09 降到 0.94**，三个辅助服务的标准差均略升。平均改进主要来自种子 27，这批结果仍使用同一批 10 月样本。
+
+保留 EMA 为实验选项，默认生产训练仍沿用普通权重。后续优先在按时间推进、整场紧缺事件留出的折上复测 EMA，而后再考虑调整默认设置。
+
+```powershell
+python project_code/price_forecasting/shared_train.py --backtest-only --device cuda --seed 27 --ema-decay 0.99 --run-name shared_gpu_ema_27
+```
+
+[指标表](../outputs/shared_gpu_ema_comparison/all_metrics.csv) · [三组对比图](../outputs/shared_gpu_ema_comparison/raw_vs_ema.png) · [种子 27 峰值日波形](../outputs/shared_gpu_ema_comparison/seed_27_october_13.png)
