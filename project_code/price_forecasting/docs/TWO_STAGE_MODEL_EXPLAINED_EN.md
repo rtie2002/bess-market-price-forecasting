@@ -1,6 +1,6 @@
 # Two-stage four-market price forecaster: architecture, data flow, and results
 
-> This document explains the **implemented** system in [`train.py`](train.py), [`margin_expert.py`](margin_expert.py), and [`model.py/tcn.py`](model.py/tcn.py). The supplied market data are synthetic. The reported October results are retrospective experiments, not verified November performance. [Chinese version](TWO_STAGE_MODEL_EXPLAINED_ZH.md).
+> This document explains the **implemented** system in [`train.py`](../train.py), [`margin_expert.py`](../margin_expert.py), and [`models/tcn.py`](../models/tcn.py). The supplied market data are synthetic. The reported October results are retrospective experiments, not verified November performance. [Chinese version](TWO_STAGE_MODEL_EXPLAINED_ZH.md).
 
 ## 0. The idea in one paragraph
 
@@ -138,9 +138,9 @@ For the 17:30 example, even the most recent historical target row has a 2 h fore
 
 ### Before and after the change
 
-![Before and after architecture of the four-market price forecaster](figures/architecture_before_after.png)
+![Before and after architecture of the four-market price forecaster](../figures/architecture_before_after.png)
 
-[Download the editable vector version](figures/architecture_before_after.svg).
+[Download the editable vector version](../figures/architecture_before_after.svg).
 
 The **before** row is the original direct four-price TCN. The **after** row keeps that price network and adds a second, independently trained TCN for capacity margin. Both networks read the same decision-time input, but neither passes its hidden state to the other. The margin prediction controls a final selector: negative predicted margin chooses four **training-only scarcity medians**; nonnegative predicted margin retains the original four prices. The dashed arrow in the figure represents a statistic fitted from historical labels, not a target-time input.
 
@@ -407,7 +407,7 @@ From the BESS repository root, in a Python environment with PyTorch, NumPy, pand
 python project_code/price_forecasting/margin_expert.py
 ```
 
-You can also open `margin_expert.py` in VS Code and click Run. It reads the September 16 validation start and both run names from [`config.yaml`](config.yaml); `split.test_start` fixes the October backtest start. If the saved four-price baseline is absent or uses another split, it runs `train.py` first. Otherwise it reuses that baseline. It then trains the **one-output margin TCN**, combines both models' predictions, evaluates September/October, and exports November. To deliberately retrain the four-price baseline yourself, run `python project_code/price_forecasting/train.py` first. To run the faster Ridge margin control instead:
+You can also open `margin_expert.py` in VS Code and click Run. It reads the September 16 validation start and both run names from [`config.yaml`](../config.yaml); `split.test_start` fixes the October backtest start. If the saved four-price baseline is absent or uses another split, it runs `train.py` first. Otherwise it reuses that baseline. It then trains the **one-output margin TCN**, combines both models' predictions, evaluates September/October, and exports November. To deliberately retrain the four-price baseline yourself, run `python project_code/price_forecasting/train.py` first. To run the faster Ridge margin control instead:
 
 ```powershell
 python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m

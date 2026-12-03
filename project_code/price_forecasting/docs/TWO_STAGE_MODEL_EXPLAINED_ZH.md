@@ -1,6 +1,6 @@
 # 两阶段四市场电价预测模型：从零理解、架构、数据流与实验结果
 
-> 对应当前代码：[`train.py`](train.py)、[`margin_expert.py`](margin_expert.py)、[`model.py/tcn.py`](model.py/tcn.py)。本文解释**已实现的模型**，不是尚未执行的设计方案。数据是比赛提供的合成数据；文中的价格结果只代表本地回顾性实验。
+> 对应当前代码：[`train.py`](../train.py)、[`margin_expert.py`](../margin_expert.py)、[`models/tcn.py`](../models/tcn.py)。本文解释**已实现的模型**，不是尚未执行的设计方案。数据是比赛提供的合成数据；文中的价格结果只代表本地回顾性实验。
 
 ## 0. 先用一句话说清楚
 
@@ -151,9 +151,9 @@ Python 切片是 `features[i - 48:i]`，所以 `history` **不包含**目标行 
 
 ### 修改前与修改后的架构图
 
-![四市场价格预测模型修改前后的架构](figures/architecture_before_after.png)
+![四市场价格预测模型修改前后的架构](../figures/architecture_before_after.png)
 
-[下载可缩放的 SVG 矢量图](figures/architecture_before_after.svg)。
+[下载可缩放的 SVG 矢量图](../figures/architecture_before_after.svg)。
 
 上半部分是**修改前**：一套四输出头 TCN 直接预测四个价格。下半部分是**修改后**：原有四价 TCN 保留，再加一套**独立训练、不共享权重**的单输出头 TCN 来预测容量余量。两个模型读取相同的事前输入；预测余量只控制最后的价格选择器，不会被送进四价 TCN。图中的紫色虚线表示只从训练期真实标签计算的四个价格中位数，不表示推理时可以读取目标时段的真实价格。
 
@@ -412,7 +412,7 @@ MAE 是逐半小时绝对误差的平均：$\mathrm{MAE}=\frac1N\sum_t |\hat p_t
 python project_code/price_forecasting/margin_expert.py
 ```
 
-也可以直接打开 `margin_expert.py`，点击 VS Code 的 Run。它从 [`config.yaml`](config.yaml) 读取 `split.validation_start`（9 月 16 日）和 `runs` 中的结果目录；`split.test_start` 指定 10 月回测起点。如果四价 TCN 的完整结果不存在或时间切分不同，它会先自动运行 `train.py`；否则复用已保存的四价结果。随后它训练**一输出余量 TCN**、执行紧缺切换、评估并导出 11 月结果。若想主动重训四价模型，可以先运行 `python project_code/price_forecasting/train.py`。改动切分日期时，请同时改动 `runs` 目录名，以免覆盖之前的实验。较快的 Ridge 余量对照可运行：
+也可以直接打开 `margin_expert.py`，点击 VS Code 的 Run。它从 [`config.yaml`](../config.yaml) 读取 `split.validation_start`（9 月 16 日）和 `runs` 中的结果目录；`split.test_start` 指定 10 月回测起点。如果四价 TCN 的完整结果不存在或时间切分不同，它会先自动运行 `train.py`；否则复用已保存的四价结果。随后它训练**一输出余量 TCN**、执行紧缺切换、评估并导出 11 月结果。若想主动重训四价模型，可以先运行 `python project_code/price_forecasting/train.py`。改动切分日期时，请同时改动 `runs` 目录名，以免覆盖之前的实验。较快的 Ridge 余量对照可运行：
 
 ```powershell
 python project_code/price_forecasting/margin_expert.py --margin-model ridge --run-name margin_expert_2p5m

@@ -1,7 +1,6 @@
 """Train a four-price TCN and export October and November forecasts."""
 
 import argparse
-import importlib.util
 import json
 import os
 import shutil
@@ -23,6 +22,7 @@ import numpy as np
 import pandas as pd
 import torch
 import yaml
+from models.tcn import TCNPriceForecaster
 from torch.utils.data import DataLoader, Dataset
 
 from dataset_preprocessing import (CALENDAR_COLUMNS, DATASET_DIR, LEADS,
@@ -33,12 +33,6 @@ HERE = Path(__file__).resolve().parent
 WIDE_CSV = HERE / "dataset" / "training_forecasts_wide_with_prices.csv"
 NOVEMBER_CSV = HERE.parents[1] / "Phase_1_Competition_Test_Dataset" / "november_pre_dispatch_forecasts.csv"
 OUTPUT_DIR = HERE / "outputs" / "tcn_first_run"
-
-spec = importlib.util.spec_from_file_location("tcn_model", HERE / "model.py" / "tcn.py")
-tcn_model = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tcn_model)
-TCNPriceForecaster = tcn_model.TCNPriceForecaster
-
 
 class PriceWindows(Dataset):
     """Return historical X, target-period X, and four price labels per sample."""
@@ -278,7 +272,7 @@ def predict_november(model, scales, device):
 
 
 def refit_for_november(config, backtest_scales, epochs, device):
-    """Refit using labels available before the first November 2-hour decision.
+    """Refit using labels available before the first November decision.
 
     October remains untouched for the reported backtest. Its labels can enter
     this separate final model only after that backtest has been recorded.
@@ -338,6 +332,8 @@ def refit_for_november(config, backtest_scales, epochs, device):
     metadata = {"fit_samples": len(dataset), "epochs": epochs,
                 "condition_current": bool(config["model"].get("condition_current", False)),
                 "training_last_period": str(time.iloc[last]),
+                "forecast_lead_hours": scales["forecast_lead_hours"],
+                "history_window_steps": scales["history_window_steps"],
                 "first_november_decision": str(first_asof),
                 "input_columns": scales["input_columns"], "price_columns": PRICE_COLUMNS,
                 "x_median": x_median.tolist(), "x_scale": x_scale.tolist(),
@@ -357,6 +353,7 @@ def main():
                         help="Skip the separate November refit")
     parser.add_argument("--export-only", action="store_true")
     parser.add_argument("--refit-only", action="store_true")
+    parser.add_argument("--skip-plots", action="store_true")
     parser.add_argument("--condition-current", action="store_true",
                         help="Modulate TCN history with current-period forecast features")
     parser.add_argument("--forecast-lead-hours", type=float,
@@ -444,7 +441,8 @@ def main():
                             "spike_mae_sgd_mwh": np.mean(np.abs(error[peak])) if peak.any() else np.nan})
         result.to_csv(OUTPUT_DIR / f"{split}_predictions.csv", index=False)
     pd.DataFrame(metrics).to_csv(OUTPUT_DIR / "metrics.csv", index=False)
-    predict_november(model, scales, device).to_csv(OUTPUT_DIR / "november_predictions_pre_refit.csv", index=False)
+    if not args.backtest_only:
+        predict_november(model, scales, device).to_csv(OUTPUT_DIR / "november_predictions_pre_refit.csv", index=False)
     meta = {"best_epoch": best_epoch, "best_valid_huber": best_loss,
             "condition_current": bool(config["model"].get("condition_current", False)),
             "device": str(device), "input_columns": scales["input_columns"],
@@ -461,7 +459,8 @@ def main():
             OUTPUT_DIR / "november_predictions.csv", index=False)
     # Plot in a separate Python process to avoid the local Torch/Matplotlib
     # OpenMP conflict, while keeping the Run button as a one-step workflow.
-    subprocess.run([sys.executable, str(HERE / "plot_results.py"), str(OUTPUT_DIR)], check=True)
+    if not args.skip_plots:
+        subprocess.run([sys.executable, str(HERE / "plot_results.py"), str(OUTPUT_DIR)], check=True)
     print(f"Saved results to {OUTPUT_DIR}")
 
 

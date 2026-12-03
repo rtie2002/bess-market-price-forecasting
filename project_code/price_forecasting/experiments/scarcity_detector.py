@@ -19,7 +19,7 @@ from sklearn.preprocessing import StandardScaler
 from dataset_preprocessing import DATASET_DIR
 
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1]
 ROOT = HERE.parents[1]
 OUT = HERE / "outputs" / "scarcity_detector_2p5m"
 TRAIN_CSV = DATASET_DIR / "training_forecasts_wide_with_prices.csv"

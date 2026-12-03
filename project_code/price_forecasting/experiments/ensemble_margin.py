@@ -2,7 +2,8 @@ import json
 from pathlib import Path
 import numpy as np
 import pandas as pd
-root = Path("project_code/price_forecasting/outputs")
+from dataset_preprocessing import PRICE_CSV
+root = Path(__file__).resolve().parents[1] / "outputs"
 runs = [root / ("gpu_margin_shift_aug_" + suffix) for suffix in ("2h", "seed7", "seed99")]
 out = root / "gpu_margin_ensemble"
 out.mkdir(exist_ok=True)
@@ -10,7 +11,7 @@ settings = [json.loads((run / "backtest_settings.json").read_text()) for run in 
 key = "scarcity_expert_training_medians_sgd_mwh"
 assert all(s[key] == settings[0][key] and s["training_last_period"] == settings[0]["training_last_period"] for s in settings)
 metrics = pd.read_csv(runs[0] / "metrics.csv")
-margin_file = next(Path.cwd().glob("*/training_market_clearing_prices.csv"))
+margin_file = PRICE_CSV
 truth = pd.read_csv(margin_file, usecols=["period_sgt", "raw_capacity_margin_mw"])
 truth["period_sgt"] = pd.to_datetime(truth.period_sgt, utc=True)
 rows = []

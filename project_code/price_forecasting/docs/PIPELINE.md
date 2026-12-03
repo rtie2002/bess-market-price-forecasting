@@ -8,12 +8,12 @@
 
 | 文件 | 职责 |
 |---|---|
-| [data.py](data.py) | 读取预调度和价格 CSV，验证 SGT 时区、半小时时间轴、预测发行时点和训练标签截止时间。 |
-| [features.py](features.py) | 构造日历、净需求、历史预测窗口和稀缺度特征。审计历史报价快照并按发布时间向后匹配。 |
-| [models.py](models.py) | 季节性中位数、Ridge、HGB、共享与独立 MLP、P99 事件分类。 |
-| [train.py](train.py) | 回测、锁定模型选择、重训、导出预测和模型。 |
-| [evaluate.py](evaluate.py) | 按市场计算 MAE、RMSE、偏差、高价幅度误差、事件误报与漏报、AP 和 Brier 分数。 |
-| [predict.py](predict.py) | 从保存的模型与预调度输入重新生成 11 月文件。 |
+| [data.py](../data.py) | 读取预调度和价格 CSV，验证 SGT 时区、半小时时间轴、预测发行时点和训练标签截止时间。 |
+| [features.py](../features.py) | 构造日历、净需求、历史预测窗口和稀缺度特征。审计历史报价快照并按发布时间向后匹配。 |
+| [models.py](../models.py) | 季节性中位数、Ridge、HGB、共享与独立 MLP、P99 事件分类。 |
+| [train.py](../train.py) | 回测、锁定模型选择、重训、导出预测和模型。 |
+| [evaluate.py](../evaluate.py) | 按市场计算 MAE、RMSE、偏差、高价幅度误差、事件误报与漏报、AP 和 Brier 分数。 |
+| [predict.py](../predict.py) | 从保存的模型与预调度输入重新生成 11 月文件。 |
 
 在项目根目录运行。训练机可将命令中的 `python` 换成 `& .\.venv\Scripts\python.exe`。训练输出目录应使用一个新名称。
 
@@ -55,4 +55,4 @@ P99 风险由四个逻辑回归估计。每个市场用对应训练折的 P99 �
 | [Mascarenhas et al., 2026, Applied Energy](https://www.sciencedirect.com/science/article/pii/S0306261925018070) | 按市场数据的可见时间构建跨市场输入并检查极端价格。本项目将同一原则用于延迟报价的发布时间。 |
 | [Forecasting the occurrence of extreme electricity prices, Energy 2022](https://www.sciencedirect.com/science/article/pii/S0360544222003206) | 用负荷和容量相关变量构造极端价的逻辑回归。此处按各市场训练 P99 定义事件，净需求加已知停机是竞赛数据可构造的代理。 |
 
-每次运行生成 `training.log`、`audit.json`、模型选择表、逐时段预测、四市场指标、训练曲线及 10 月和尖峰日价格曲线。定量结论见 [实验日志](EXPERIMENT_LOG.md)。
+每次运行生成 `training.log`、`audit.json`、模型选择表、逐时段预测、四市场指标、训练曲线及 10 月和尖峰日价格曲线。定量结论见 [实验日志](../../../EXPERIMENT_LOG.md)。

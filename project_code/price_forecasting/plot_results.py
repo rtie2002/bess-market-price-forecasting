@@ -15,6 +15,9 @@ from dataset_preprocessing import PRICE_COLUMNS
 
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "outputs" / "tcn_first_run"
 NAMES = ("energy", "primary", "contingency", "regulation")
+COMBINED = "combined" in sys.argv[2:]
+BASE_LABEL = "1h two-stage" if COMBINED else "TCN"
+EXPERT_LABEL = "Combined" if COMBINED else "Margin expert"
 
 
 def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> None:
@@ -26,9 +29,9 @@ def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> No
         baseline_column = f"baseline_{price_column}"
         if baseline_column in frame:
             ax.plot(frame["period_sgt"], frame[baseline_column],
-                    lw=1.0, ls="--", color="tab:gray", label="TCN baseline")
+                    lw=1.0, ls="--", color="tab:gray", label=BASE_LABEL)
         ax.plot(frame["period_sgt"], frame[f"predicted_{price_column}"],
-                lw=1.2, label="Margin expert" if baseline_column in frame else "Predicted")
+                lw=1.2, label=EXPERT_LABEL if baseline_column in frame else "Predicted")
         ax.set_ylabel(f"{market.title()}\nS$/MWh")
         ax.grid(alpha=0.25)
         ax.legend(loc="upper right", ncol=2)
@@ -116,8 +119,8 @@ def plot_margin_expert() -> None:
         threshold = metrics.loc[metrics["market"] == market, "train_p99_threshold"].iloc[0]
         actual = frame[f"actual_{market}"]
         spike = actual >= threshold
-        for method, column in (("TCN", f"baseline_{market}"),
-                               ("Margin expert", f"predicted_{market}")):
+        for method, column in ((BASE_LABEL, f"baseline_{market}"),
+                               (EXPERT_LABEL, f"predicted_{market}")):
             error = frame[column] - actual
             rows.append([label.title(), method, f"{error.abs().mean():.2f}",
                          f"{(error.pow(2).mean())**0.5:.2f}",
@@ -149,13 +152,13 @@ def plot_margin_expert() -> None:
         fig.savefig(OUT / "margin_tcn_loss.png", dpi=170)
         plt.close(fig)
 
-    waveforms = plot_all_waveforms(frame, "October backtest | TCN versus margin expert")
+    waveforms = plot_all_waveforms(frame, f"October backtest | {BASE_LABEL} versus {EXPERT_LABEL}")
     event_day = frame.loc[frame["period_sgt"].dt.date == pd.Timestamp("2026-10-12").date()]
     plot_waveform(event_day, waveforms / "2026-10-12.png", "October 12 | price spike", "daily")
     event_week = frame.loc[(frame["period_sgt"] >= pd.Timestamp("2026-10-12", tz="Asia/Singapore"))
                            & (frame["period_sgt"] < pd.Timestamp("2026-10-19", tz="Asia/Singapore"))]
     plot_waveform(event_week, waveforms / "2026-10-12_to_2026-10-18.png",
-                  "October 12–18 | TCN versus capacity-margin expert", "weekly")
+                  f"October 12–18 | {BASE_LABEL} versus {EXPERT_LABEL}", "weekly")
 
 
 if __name__ == "__main__":

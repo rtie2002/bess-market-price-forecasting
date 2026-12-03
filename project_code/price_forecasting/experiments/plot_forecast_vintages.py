@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
-root = Path("project_code/price_forecasting/outputs")
+root = Path(__file__).resolve().parents[1] / "outputs"
 names = ["margin_tcn_expert_2p5m", "margin_lead_1h", "margin_lead_0p5"]
 labels = ["2 versions (2h)", "3 versions (1h)", "4 versions (0.5h)"]
 colors = ["#64748b", "#c77b25", "#087a73"]

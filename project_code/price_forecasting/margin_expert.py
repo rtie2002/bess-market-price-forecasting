@@ -366,7 +366,9 @@ def november(base_dir: Path, out_dir: Path, margin_model: str, best_epoch: int,
     cutoff = pd.Timestamp(metadata["training_last_period"]).tz_convert("UTC")
     fit = np.flatnonzero(time <= cutoff)
     columns = metadata["input_columns"]
-    tag = lead_tag(2.0)
+    lead = float(metadata.get("forecast_lead_hours", 2.0))
+    window = int(metadata.get("history_window_steps", 48))
+    tag = lead_tag(lead)
     periods["forecast_net_demand_mw"] = periods[f"forecast_load_mw_{tag}"] - periods[f"forecast_solar_mw_{tag}"]
     center = np.asarray(metadata["x_median"])
     scale = np.asarray(metadata["x_scale"])
@@ -374,9 +376,9 @@ def november(base_dir: Path, out_dir: Path, margin_model: str, best_epoch: int,
     margin = read_margins()
     if margin_model == "tcn":
         local_time = time.dt.tz_convert("Asia/Singapore")
-        usable = fit[fit >= 48]
+        usable = fit[fit >= window]
         dummy_prices = np.zeros((len(x), len(PRICE_COLUMNS)), dtype=float)
-        windows = PriceWindows(x, dummy_prices, usable, 48, local_time)
+        windows = PriceWindows(x, dummy_prices, usable, window, local_time)
         model, margin_center, margin_width, _ = fit_margin_tcn(
             windows, margin, None, out_dir, epochs=best_epoch,
             scarcity_weight=scarcity_weight,
@@ -393,14 +395,14 @@ def november(base_dir: Path, out_dir: Path, margin_model: str, best_epoch: int,
     prices = periods.loc[:, PRICE_COLUMNS].to_numpy(dtype=float)
     severe_prices = np.median(prices[fit][margin[fit] < 0.0], axis=0)
 
-    future = make_november_inputs({"forecast_lead_hours": 2.0})
+    future = make_november_inputs({"forecast_lead_hours": lead})
     if not pd.to_datetime(original["period_sgt"], utc=True).eq(pd.to_datetime(future["period_sgt"], utc=True)).all():
         raise ValueError("November baseline predictions are misaligned")
     future_x = (future[columns].to_numpy(dtype=float) - center) / scale
     if margin_model == "tcn":
-        joined_x = np.concatenate([x[-48:], future_x], axis=0)
+        joined_x = np.concatenate([x[-window:], future_x], axis=0)
         prediction = predict_margin_tcn(model, joined_x,
-                                               np.arange(48, len(joined_x)), 48,
+                                               np.arange(window, len(joined_x)), window,
                                                margin_center, margin_width,
                                                return_events=bool(aux_event_weight))
     else:
@@ -419,6 +421,7 @@ def november(base_dir: Path, out_dir: Path, margin_model: str, best_epoch: int,
     result.to_csv(out_dir / "november_predictions.csv", index=False)
     (out_dir / "november_settings.json").write_text(json.dumps({
         "training_last_period": str(cutoff), "training_samples": len(fit),
+        "forecast_lead_hours": lead,
         "margin_model": margin_model, "margin_model_epochs": best_epoch,
         "scarcity_weight": scarcity_weight,
         "scarcity_width_mw": scarcity_width_mw,
@@ -449,6 +452,9 @@ def main() -> None:
     parser.add_argument("--forecast-lead-hours", type=float,
                         default=config["data"]["forecast_lead_hours"])
     parser.add_argument("--backtest-only", action="store_true")
+    parser.add_argument("--refit-only", action="store_true",
+                        help="Refit November from the saved margin backtest epoch and settings")
+    parser.add_argument("--skip-plots", action="store_true")
     parser.add_argument("--condition-current", action="store_true",
                         help="Modulate the margin TCN history using current forecasts")
     parser.add_argument("--augment-demand-shifts", action="store_true",
@@ -465,10 +471,23 @@ def main() -> None:
         parser.error("--short-pressure requires --backtest-only")
     if args.aux_event_weight and (args.margin_model != "tcn" or args.aux_demand_weight):
         parser.error("The event head requires the TCN and cannot share the second head with demand error")
-    if args.forecast_lead_hours != 2.0 and not args.backtest_only:
-        parser.error("Other forecast leads are retrospective only until the bid cutoff is confirmed")
+    if args.backtest_only and args.refit_only:
+        parser.error("Choose --backtest-only or --refit-only")
     base_dir = HERE / "outputs" / args.base_run
     out_dir = HERE / "outputs" / args.run_name
+    if args.refit_only:
+        saved = json.loads((out_dir / "backtest_settings.json").read_text(encoding="utf-8"))
+        metadata = json.loads((base_dir / "november_model_metadata.json").read_text(encoding="utf-8"))
+        if (float(metadata.get("forecast_lead_hours", 2.0)) != args.forecast_lead_hours
+                or metadata["input_columns"] != saved["input_columns"]
+                or Path(saved["base_run"]).name != base_dir.name):
+            parser.error("Saved margin backtest and November price model do not match")
+        november(base_dir, out_dir, saved["margin_model"], saved["margin_model_best_epoch"],
+                 saved["scarcity_weight"], saved["scarcity_width_mw"],
+                 saved["aux_demand_weight"], saved["aux_event_weight"],
+                 saved.get("condition_current", False), saved.get("augment_demand_shifts", False),
+                 saved.get("seed") or config["training"]["seed"])
+        return
     print(f"Margin expert: baseline={base_dir.name}, output={out_dir.name}, "
           f"validation starts {args.validation_start}", flush=True)
     # One-click run: reuse a complete price run; otherwise build it before
@@ -496,6 +515,8 @@ def main() -> None:
                    "--forecast-lead-hours", str(args.forecast_lead_hours)]
         if args.backtest_only:
             command.append("--backtest-only")
+        if args.skip_plots:
+            command.append("--skip-plots")
         subprocess.run(command, check=True)
     else:
         print("Reusing the saved four-price baseline.", flush=True)
@@ -512,8 +533,9 @@ def main() -> None:
                  args.aux_demand_weight, args.aux_event_weight,
                  args.condition_current, args.augment_demand_shifts,
                  args.seed)
-    subprocess.run([sys.executable, str(HERE / "plot_results.py"), str(out_dir),
-                    "margin_expert"], check=True)
+    if not args.skip_plots:
+        subprocess.run([sys.executable, str(HERE / "plot_results.py"), str(out_dir),
+                        "margin_expert"], check=True)
     print(f"Saved two-stage price predictions and metrics to {out_dir}")
 
 

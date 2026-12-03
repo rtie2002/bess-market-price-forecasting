@@ -1,5 +1,23 @@
 # 0.5h 预测如何和 1h 尖峰判断结合
 
+## 完整模型架构图
+
+**图 1. 改动前后。** 蓝色是价格路径，绿色是余量和紧缺判断，橙色标出新组合的改动。改动前，两条 TCN 都使用四版本输入。改动后，价格路径继续使用四版本 TCN，紧缺判断切换到已训练的三版本 TCN。价格开关只改变 Energy 输出，Primary、Contingency 和 Regulation 仍来自现有 1h 方案。 [SVG](../outputs/energy_model_architecture/01_before_after.svg)
+
+![改动前后整体架构](../outputs/energy_model_architecture/01_before_after.png)
+
+**图 2. TCN 内部。** 历史输入不含目标时段，由过去 48 行组成。四个因果残差块处理历史，取最后一步的 32 维状态，然后与目标时段特征拼接。\(B\) 是批大小，\(F\) 是输入列数，三版本为 15，四版本为 18。价格 TCN 有四个市场头，余量 TCN 单独训练并只有一个头。每个残差块包含两次因果卷积，卷积后用 ReLU 与 dropout，最后加跳连并应用 ReLU。 [SVG](../outputs/energy_model_architecture/02_tcn_details.svg)
+
+![TCN 的输入和内部架构](../outputs/energy_model_architecture/02_tcn_details.png)
+
+**图 3. 实际训练过的双通道对照。** 小网络放在 1h 预测之后。它接收 0.5h 的三项最新值、三项修订量，以及 1h 的价格和容量余量。直接修正版输出一个价格差值，门控版多乘一个学习到的权重。两者只在 1h 未触发紧缺的时段修正价格。 [SVG](../outputs/energy_model_architecture/03_tested_correction.svg)
+
+![已经测试的加法和门控修正](../outputs/energy_model_architecture/03_tested_correction.png)
+
+**图 4. 下一种可以验证的改进。** 把 0.5h 修订分支接到预测余量上，让小网络学习 1h 模型的余量残差，监督目标使用历史真实余量。先用时间滚动得到的 1h 预测训练，再把整场紧缺事件留出评价。重点看是否补抓原先漏掉的时段、是否引入误报，以及尖峰 MAE 是否下降。这张图是待验证方案。 [SVG](../outputs/energy_model_architecture/04_proposed_risk_update.svg)
+
+![待验证的余量修正网络](../outputs/energy_model_architecture/04_proposed_risk_update.png)
+
 ## 1. 这轮有没有进步？
 
 **有。就这次 10 月的 Energy 回测而言，表现最好的是「四版本基础价 + 1h 尖峰判断」。** 整体 MAE 为 **17.16 S$/MWh**，低于上轮四版本直接拼接的 **18.40**，也低于 1h 版本的 **19.77**。尖峰 MAE 为 **335.97**，低于四版本直接拼接的 **385.62**。这轮试验只改变 Energy 输出，另外三个市场继续使用 1h 方案。
@@ -91,9 +109,9 @@ flowchart LR
 
 相对上轮四版本直接拼接，最佳组合的整体 MAE 下降约 **6.7%**，尖峰 MAE 下降约 **12.9%**。相对 1h 基线，整体 MAE 下降约 **13.2%**，尖峰 MAE 下降约 **0.8%**。因此，相对 1h 基线的主要收益是更准的普通价格。当前证据也没有显示学习门控比简单相加更好。
 
-![五种版本的 10 月 Energy 指标](outputs/energy_vintage_residual/metrics_comparison.png)
+![五种版本的 10 月 Energy 指标](../outputs/energy_vintage_residual/metrics_comparison.png)
 
-![10 月 13 日实际与预测价格波形](outputs/energy_vintage_residual/october_13_energy.png)
+![10 月 13 日实际与预测价格波形](../outputs/energy_vintage_residual/october_13_energy.png)
 
 ## 7. 结果能支持什么结论？
 
@@ -101,11 +119,11 @@ flowchart LR
 
 这次比较复用了已经观察过的 10 月，也复用了训练和验证末端略有差异的 1h、0.5h 模型。两个修正分支使用的 9 月预测还参与过基础模型的 checkpoint 选择，因而不是独立滚动折生成的残差。下一轮应统一两种提前量的训练样本与验证边界，再按整场紧缺事件留出测试。正式生成 11 月结果前，还应在 11 月预测文件上应用同样的数据构造与触发逻辑。本轮脚本生成的是 10 月结果。
 
-复现与输出：[实验脚本](energy_vintage_residual.py) · [指标 CSV](outputs/energy_vintage_residual/metrics.csv) · [逐时段预测 CSV](outputs/energy_vintage_residual/test_predictions.csv) · [实验日志](PRICE_MODEL_IMPROVEMENT_LOG.md)。
+复现与输出：[实验脚本](../experiments/energy_vintage_residual.py) · [指标 CSV](../outputs/energy_vintage_residual/metrics.csv) · [逐时段预测 CSV](../outputs/energy_vintage_residual/test_predictions.csv) · [实验日志](PRICE_MODEL_IMPROVEMENT_LOG.md)。
 
 ```powershell
 $env:MKL_THREADING_LAYER = "SEQUENTIAL"
-python project_code/price_forecasting/energy_vintage_residual.py
+python -m experiments.energy_vintage_residual
 ```
 
-从 BESS 仓库根目录，在装有 PyTorch、pandas 和 Matplotlib 的 Python 环境运行。脚本使用已有的 `margin_lead_1h`、`margin_lead_0p5` 输出和宽表数据。
+从 price_forecasting 目录，在装有 PyTorch、pandas 和 Matplotlib 的 Python 环境运行。脚本使用已有的 `margin_lead_1h`、`margin_lead_0p5` 输出和宽表数据。

@@ -1,6 +1,6 @@
 # Scarcity warning experiment for the four-price forecast
 
-Run `python project_code/price_forecasting/scarcity_detector.py` after preparing
+From `project_code/price_forecasting`, run `python -m experiments.scarcity_detector` after preparing
 the wide training CSV. The script does not change the TCN or its price outputs.
 It checks whether the 2-hour-ahead forecasts contain a warning signal for
 **severe reserve-price periods**, defined before fitting as at least one of
