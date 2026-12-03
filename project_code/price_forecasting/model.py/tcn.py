@@ -47,7 +47,8 @@ class TCNPriceForecaster(nn.Module):
     def __init__(self, history_features: int, current_features: int,
                  channels: int = 32, levels: int = 4,
                  kernel_size: int = 3, dropout: float = 0.1,
-                 head_hidden: int = 16, n_outputs: int = 4) -> None:
+                 head_hidden: int = 16, n_outputs: int = 4,
+                 condition_current: bool = False) -> None:
         super().__init__()
         blocks = []
         for level in range(levels):
@@ -57,6 +58,13 @@ class TCNPriceForecaster(nn.Module):
                 kernel_size=kernel_size, dropout=dropout,
             ))
         self.tcn = nn.Sequential(*blocks)
+        # Feature-conditioned affine modulation of the historical context.
+        # Zero initialization starts from the original TCN's forward path.
+        self.condition = (nn.Linear(current_features, 2 * channels)
+                          if condition_current else None)
+        if self.condition is not None:
+            nn.init.zeros_(self.condition.weight)
+            nn.init.zeros_(self.condition.bias)
 
         # The four heads share a history encoder but can learn different prices.
         self.heads = nn.ModuleList([
@@ -72,5 +80,8 @@ class TCNPriceForecaster(nn.Module):
                 current: torch.Tensor) -> torch.Tensor:
         history = history.transpose(1, 2)  # [batch, features, time]
         context = self.tcn(history)[:, :, -1]  # latest causal state
+        if self.condition is not None:
+            gamma, beta = self.condition(current).chunk(2, dim=1)
+            context = context * (1.0 + gamma) + beta
         features = torch.cat((context, current), dim=1)
         return torch.cat([head(features) for head in self.heads], dim=1)

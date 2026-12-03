@@ -60,7 +60,10 @@ class PriceWindows(Dataset):
 
 
 def make_dataloaders(config_path: Path = HERE / "config.yaml",
-                     validation_start: str | None = None) -> tuple[dict, dict]:
+                     validation_start: str | None = None,
+                     forecast_lead_hours: float | None = None,
+                     forecast_revisions: bool = False,
+                     short_pressure: bool = False) -> tuple[dict, dict]:
     """Read the saved dataset and build chronological train/valid/test loaders.
 
     The wide CSV has all four forecast vintages. Only vintages issued by the
@@ -68,7 +71,8 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml",
     """
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     window = int(config["data"]["history_window_steps"])
-    lead_hours = float(config["data"]["forecast_lead_hours"])
+    lead_hours = float(forecast_lead_hours if forecast_lead_hours is not None
+                       else config["data"]["forecast_lead_hours"])
     if lead_hours not in LEADS:
         raise ValueError(f"Choose a forecast lead from {LEADS}")
 
@@ -103,6 +107,24 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml",
         "forecast_net_demand_mw",
         *CALENDAR_COLUMNS,
     )
+
+    if forecast_revisions:
+        if lead_hours != 2.0:
+            raise ValueError("The 3h-to-2h revision experiment requires a 2h decision")
+        for column in ("forecast_load_mw", "forecast_solar_mw"):
+            revision = f"{column}_revision_3h_to_2h"
+            periods[revision] = periods[f"{column}_2h"] - periods[f"{column}_3h"]
+            input_columns += (revision,)
+
+    if short_pressure:
+        sources = ("forecast_net_demand_mw", f"known_outage_mw_at_issue_{current_tag}")
+        for source in sources:
+            for lag in (1, 2):
+                change = f"{source}_change_{lag * 30}min"
+                # Past target rows use the same lead, so were issued earlier.
+                periods[change] = periods[source].diff(lag)
+                periods.loc[:lag - 1, change] = 0.0
+                input_columns += (change,)
 
     # The first validation forecast is made before its target period, so
     # exclude training labels whose delivery ends after that decision.
@@ -314,6 +336,7 @@ def refit_for_november(config, backtest_scales, epochs, device):
                   inverse_prices=lambda z: y_median + y_scale * np.sinh(z),
                   training_last_period=str(time.iloc[last]))
     metadata = {"fit_samples": len(dataset), "epochs": epochs,
+                "condition_current": bool(config["model"].get("condition_current", False)),
                 "training_last_period": str(time.iloc[last]),
                 "first_november_decision": str(first_asof),
                 "input_columns": scales["input_columns"], "price_columns": PRICE_COLUMNS,
@@ -334,13 +357,22 @@ def main():
                         help="Skip the separate November refit")
     parser.add_argument("--export-only", action="store_true")
     parser.add_argument("--refit-only", action="store_true")
+    parser.add_argument("--condition-current", action="store_true",
+                        help="Modulate TCN history with current-period forecast features")
+    parser.add_argument("--forecast-lead-hours", type=float,
+                        default=config["data"]["forecast_lead_hours"],
+                        help="Counterfactual decision lead; must match forecast issue time")
     args = parser.parse_args()
+    config["data"]["forecast_lead_hours"] = args.forecast_lead_hours
+    if args.condition_current:
+        config["model"]["condition_current"] = True
     global OUTPUT_DIR
     OUTPUT_DIR = HERE / "outputs" / args.run_name
     torch.manual_seed(config["training"]["seed"])
     np.random.seed(config["training"]["seed"])
     torch.set_num_threads(min(4, torch.get_num_threads()))
-    loaders, scales = make_dataloaders(validation_start=args.validation_start)
+    loaders, scales = make_dataloaders(validation_start=args.validation_start,
+                                       forecast_lead_hours=args.forecast_lead_hours)
     for split in ("train", "valid", "test"):
         periods = loaders[split].dataset.target_periods
         print(f"{split}: {len(periods)} targets, {periods.iloc[0]} to {periods.iloc[-1]}", flush=True)
@@ -414,6 +446,7 @@ def main():
     pd.DataFrame(metrics).to_csv(OUTPUT_DIR / "metrics.csv", index=False)
     predict_november(model, scales, device).to_csv(OUTPUT_DIR / "november_predictions_pre_refit.csv", index=False)
     meta = {"best_epoch": best_epoch, "best_valid_huber": best_loss,
+            "condition_current": bool(config["model"].get("condition_current", False)),
             "device": str(device), "input_columns": scales["input_columns"],
             "price_columns": PRICE_COLUMNS, "forecast_lead_hours": scales["forecast_lead_hours"],
             "training_last_period": scales["training_last_period"],
