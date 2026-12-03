@@ -22,6 +22,6 @@ python -m pip install -r requirements.txt
 python project_code/price_forecasting/run_forecast.py
 ```
 
-The entry point creates the training dataset if needed, runs or reuses the current models, and saves the four-market forecast and October reports in `project_code/price_forecasting/outputs/combined_forecast/`. Energy uses the four forecast vintages for its base price and the three earlier vintages for its capacity-margin decision.
+The entry point exports the selected four-market November forecast from saved predictions into `project_code/price_forecasting/outputs/combined_forecast/`. Use `--train` to prepare missing model outputs or `--backtest-only` for the October report. Energy uses the four forecast vintages for its base price and the three earlier vintages for its capacity-margin decision.
 
 See the [forecasting workflow and folder guide](project_code/price_forecasting/README.md).

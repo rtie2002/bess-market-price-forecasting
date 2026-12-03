@@ -1,4 +1,4 @@
-"""Run the combined four-market backtest and November forecast from one entry point."""
+"""Export the selected four-market November forecast from saved model outputs."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ OUTPUTS = HERE / "outputs"
 PRICE_1H = "tcn_lead_1h"
 PRICE_05H = "tcn_lead_0p5"
 MARGIN_1H = "margin_lead_1h"
+OUT = OUTPUTS / "combined_forecast"
 
 
 def command(script, *args):
@@ -82,19 +83,50 @@ def prepare_margin(config, backtest_only, price_retrained):
         command("margin_expert.py", *options, "--refit-only")
 
 
-def combine(out, backtest_only):
+def load_forecast(run, filename):
+    import pandas as pd
+
+    frame = pd.read_csv(OUTPUTS / run / filename)
+    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
+    return frame.set_index("period_sgt", verify_integrity=True)
+
+
+def export_best():
     import numpy as np
     import pandas as pd
     from dataset_preprocessing import PRICE_COLUMNS
 
-    def load(run, filename):
-        frame = pd.read_csv(OUTPUTS / run / filename)
-        frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
-        return frame.set_index("period_sgt", verify_integrity=True)
+    filename = "november_predictions.csv"
+    missing = [str(OUTPUTS / run / filename) for run in (MARGIN_1H, PRICE_05H)
+               if not has_outputs(run, filename)]
+    if missing:
+        raise SystemExit("Missing saved November forecasts:\n  " + "\n  ".join(missing)
+                         + "\nRun run_forecast.py --train once to generate them.")
+
+    november = load_forecast(MARGIN_1H, filename)
+    latest = load_forecast(PRICE_05H, filename)
+    expected = pd.date_range("2026-11-01", "2026-12-01", freq="30min",
+                             inclusive="left", tz="Asia/Singapore")
+    if not november.index.equals(expected) or not latest.index.equals(expected):
+        raise ValueError("Both forecast runs must cover the same 1,440 November periods")
+    energy = PRICE_COLUMNS[0]
+    november[energy] = november[energy].where(november["margin_expert_activated"], latest[energy])
+    if not np.isfinite(november[list(PRICE_COLUMNS)].to_numpy()).all():
+        raise ValueError("November contains non-finite prices")
+    OUT.mkdir(parents=True, exist_ok=True)
+    november.loc[:, list(PRICE_COLUMNS)].to_csv(OUT / filename)
+    november.to_csv(OUT / "november_diagnostics.csv")
+    print(f"Saved {len(november):,} periods and four prices to {OUT / filename}", flush=True)
+
+
+def combine_backtest(out):
+    import numpy as np
+    import pandas as pd
+    from dataset_preprocessing import PRICE_COLUMNS
 
     energy = PRICE_COLUMNS[0]
-    previous = load(MARGIN_1H, "test_predictions.csv")
-    latest = load(PRICE_05H, "test_predictions.csv")
+    previous = load_forecast(MARGIN_1H, "test_predictions.csv")
+    latest = load_forecast(PRICE_05H, "test_predictions.csv")
     if not previous.index.equals(latest.index):
         raise ValueError("October 1h and 0.5h periods do not align")
     comparison = previous.copy()
@@ -125,23 +157,11 @@ def combine(out, backtest_only):
     metrics.to_csv(out / "metrics.csv", index=False)
     print(metrics[["market", "method", "mae_sgd_mwh", "spike_mae_sgd_mwh"]].to_string(index=False))
 
-    if not backtest_only:
-        november = load(MARGIN_1H, "november_predictions.csv")
-        latest = load(PRICE_05H, "november_predictions.csv")
-        expected = pd.date_range("2026-11-01", "2026-12-01", freq="30min",
-                                 inclusive="left", tz="Asia/Singapore")
-        if not november.index.equals(expected) or not latest.index.equals(expected):
-            raise ValueError("Both forecast runs must cover the same 1,440 November periods")
-        november[energy] = november[energy].where(november["margin_expert_activated"], latest[energy])
-        if not np.isfinite(november[list(PRICE_COLUMNS)].to_numpy()).all():
-            raise ValueError("November contains non-finite prices")
-        november.loc[:, list(PRICE_COLUMNS)].to_csv(out / "november_predictions.csv")
-        november.to_csv(out / "november_diagnostics.csv")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backtest-only", action="store_true", help="Skip November refits and export")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--train", action="store_true", help="Build missing models and forecasts before exporting")
+    mode.add_argument("--backtest-only", action="store_true", help="Generate the October comparison only")
     parser.add_argument("--skip-plots", action="store_true")
     args = parser.parse_args()
     conda_prefix = os.environ.get("CONDA_PREFIX")
@@ -151,19 +171,25 @@ def main():
             subprocess.run([str(conda_python), __file__, *sys.argv[1:]], check=True)
             return
 
+    if not (args.train or args.backtest_only):
+        export_best()
+        return
+
     import yaml
 
     config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     retrained_1h = prepare_price(PRICE_1H, 1.0, config, args.backtest_only)
     prepare_price(PRICE_05H, 0.5, config, args.backtest_only)
     prepare_margin(config, args.backtest_only, retrained_1h)
-    out = OUTPUTS / "combined_forecast"
-    out.mkdir(parents=True, exist_ok=True)
-    combine(out, args.backtest_only)
+    if args.train:
+        export_best()
+        return
+    OUT.mkdir(parents=True, exist_ok=True)
+    combine_backtest(OUT)
     if not args.skip_plots:
         print("Rendering overall, weekly and daily October waveforms", flush=True)
-        command("plot_results.py", str(out), "margin_expert", "combined")
-    print(f"Results: {out}", flush=True)
+        command("plot_results.py", str(OUT), "margin_expert", "combined")
+    print(f"Results: {OUT}", flush=True)
 
 
 if __name__ == "__main__":
