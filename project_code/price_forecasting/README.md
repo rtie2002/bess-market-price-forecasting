@@ -6,28 +6,29 @@ Open [run_forecast.py](run_forecast.py) in VS Code and click **Run Python File**
 python project_code/price_forecasting/run_forecast.py
 ```
 
-Every default run trains all three components of the selected pipeline from scratch: the 1h price TCN, the 0.5h price TCN, and the 1h capacity-margin TCN. It then saves the November forecast and October report. Energy uses the four-vintage base price and the three-vintage scarcity decision. Primary, Contingency and Regulation use the three-vintage two-stage model.
+Every default run trains one shared TCN from scratch, evaluates it on October, and refits the same architecture for November. It has four price heads and one capacity-margin head. All heads see the forecasts available at 1h; only Energy receives the 0.5h target-period forecast and its revisions. A negative predicted margin still triggers the training-set scarcity prices.
 
 | Location | Responsibility |
 | --- | --- |
 | `run_forecast.py` | Single entry point and price combination |
 | `config.yaml` | Model, training, and chronological split settings |
 | `dataset_preprocessing.py` | Build the cleaned training table from the competition CSVs |
-| `train.py`, `margin_expert.py` | Reusable price and capacity-margin training and inference |
+| `shared_train.py` | Training, evaluation, and November refit for the shared TCN |
+| `train.py`, `margin_expert.py` | Shared data loading and previous three-model training |
 | `models/tcn.py` | Shared neural network architecture |
 | `plot_results.py` | Report and waveform renderer used by the entry point |
 | `experiments/` | Standalone research trials and diagnostic plots |
 | `docs/`, `figures/` | Model explanations, experiment log, and diagram source |
 | `dataset/`, `outputs/` | Local generated data, checkpoints, and results |
 
-The main reports are in `outputs/combined_forecast/`:
+The main reports are in `outputs/shared_price_margin/`:
 
 - `november_predictions.csv` contains 1,440 rows with the timestamp and four price columns.
 - `november_diagnostics.csv` adds predicted capacity margin and the scarcity trigger.
-- `metrics.csv` and `october_metrics_comparison.png` compare the combined forecasts with the 1h two-stage baseline.
+- `metrics.csv` and `october_metrics_comparison.png` compare the shared forecast with saved three-model results when available.
 - `waveforms/` contains full-month, weekly, and daily October overlays.
 
-The full training run can take several minutes and overwrites the previous outputs for these run names. Use `--export-only` to combine saved November predictions, or `--backtest-only` to train and produce only the October metrics and waveforms.
+The full training run can take several minutes and overwrites the previous shared outputs. Use `--backtest-only` to train and produce only the October metrics and waveforms. The older three-model pipeline is available with `--three-model`; its files remain in `outputs/combined_forecast/`.
 
 ## Research scripts
 

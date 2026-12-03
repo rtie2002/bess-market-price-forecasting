@@ -16,8 +16,11 @@ from dataset_preprocessing import PRICE_COLUMNS
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "outputs" / "tcn_first_run"
 NAMES = ("energy", "primary", "contingency", "regulation")
 COMBINED = "combined" in sys.argv[2:]
-BASE_LABEL = "1h two-stage" if COMBINED else "TCN"
-EXPERT_LABEL = "Combined" if COMBINED else "Margin expert"
+SHARED_RAW = "shared-raw" in sys.argv[2:]
+SHARED = "shared" in sys.argv[2:] or SHARED_RAW
+BASE_LABEL = ("Shared TCN base price" if SHARED_RAW else "Three-model baseline") if SHARED else (
+    "1h two-stage" if COMBINED else "TCN")
+EXPERT_LABEL = "Shared TCN" if SHARED else ("Combined" if COMBINED else "Margin expert")
 
 
 def plot_waveform(frame: pd.DataFrame, path: Path, title: str, scale: str) -> None:
@@ -138,18 +141,18 @@ def plot_margin_expert() -> None:
                 bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
 
-    loss_path = OUT / "margin_tcn_loss.csv"
+    loss_path = OUT / ("loss_history.csv" if SHARED else "margin_tcn_loss.csv")
     if loss_path.exists():
         loss = pd.read_csv(loss_path)
         fig, ax = plt.subplots(figsize=(9, 4))
         ax.plot(loss.epoch, loss.train_huber, label="Training")
         ax.plot(loss.epoch, loss.valid_huber, label="September validation")
-        ax.set(xlabel="Epoch", ylabel="Huber loss (scaled capacity margin)",
-               title="Capacity-margin TCN learning curve")
+        ax.set(xlabel="Epoch", ylabel="Joint Huber loss" if SHARED else "Huber loss (scaled capacity margin)",
+               title="Shared TCN learning curve" if SHARED else "Capacity-margin TCN learning curve")
         ax.grid(alpha=0.2)
         ax.legend()
         fig.tight_layout()
-        fig.savefig(OUT / "margin_tcn_loss.png", dpi=170)
+        fig.savefig(OUT / ("loss_history.png" if SHARED else "margin_tcn_loss.png"), dpi=170)
         plt.close(fig)
 
     waveforms = plot_all_waveforms(frame, f"October backtest | {BASE_LABEL} versus {EXPERT_LABEL}")

@@ -1,6 +1,7 @@
-"""Train the selected four-market pipeline from scratch and export its November forecast."""
+"""Train the shared four-market TCN from scratch and export its November forecast."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,7 @@ PRICE_1H = "tcn_lead_1h"
 PRICE_05H = "tcn_lead_0p5"
 MARGIN_1H = "margin_lead_1h"
 OUT = OUTPUTS / "combined_forecast"
+SHARED_OUT = OUTPUTS / "shared_price_margin"
 
 
 def command(script, *args):
@@ -113,7 +115,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--train", action="store_true", help="Train from scratch and export (the default)")
     mode.add_argument("--backtest-only", action="store_true", help="Train from scratch for the October comparison only")
-    mode.add_argument("--export-only", action="store_true", help="Combine previously saved November forecasts")
+    mode.add_argument("--export-only", action="store_true", help="Use previously saved November forecasts")
+    parser.add_argument("--three-model", action="store_true", help="Run the previous three-model comparison pipeline")
     parser.add_argument("--skip-plots", action="store_true")
     args = parser.parse_args()
     conda_prefix = os.environ.get("CONDA_PREFIX")
@@ -121,6 +124,22 @@ def main():
         conda_python = Path(conda_prefix) / "python.exe"
         if conda_python.is_file():
             raise SystemExit(subprocess.call([str(conda_python), __file__, *sys.argv[1:]]))
+
+    if not args.three_model:
+        if args.export_only:
+            forecast = SHARED_OUT / "november_predictions.csv"
+            if not forecast.is_file():
+                raise SystemExit("Shared TCN forecast is missing. Run without --export-only to generate it.")
+            print(f"Saved forecast: {forecast}", flush=True)
+            return
+        options = ["--backtest-only"] if args.backtest_only else []
+        command("shared_train.py", *options)
+        if not args.skip_plots:
+            settings = json.loads((SHARED_OUT / "settings.json").read_text(encoding="utf-8"))
+            labels = "shared" if settings["reference_available"] else "shared-raw"
+            command("plot_results.py", str(SHARED_OUT), "margin_expert", labels)
+        print(f"Results: {SHARED_OUT}", flush=True)
+        return
 
     if args.export_only:
         export_best()
