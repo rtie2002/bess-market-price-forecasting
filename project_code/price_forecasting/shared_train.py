@@ -146,7 +146,7 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_
     optimizer = make_optimizer(model, training)
     loss_fn = nn.HuberLoss(delta=training["huber_delta"])
     losses = []
-    boundary = (margin_center, margin_width, margin_gain) if margin_gain else None
+    boundary = (float(margin_center), float(margin_width), margin_gain) if margin_gain else None
     for epoch in range(1, best_epoch + 1):
         loss = run_epoch(model, loader, device, loss_fn, optimizer, boundary)
         losses.append({"epoch": epoch, "train_huber": loss})
@@ -256,7 +256,7 @@ def main():
     records = []
     best_loss, best_epoch = float("inf"), 0
     gain = args.margin_near_zero_weight
-    boundary = (margin_center, margin_width, gain) if gain else None
+    boundary = (float(margin_center), float(margin_width), gain) if gain else None
     started = perf_counter()
     print(f"Training one shared model on {device}", flush=True)
     for epoch in range(1, training["max_epochs"] + 1):
