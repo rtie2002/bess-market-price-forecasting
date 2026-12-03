@@ -32,9 +32,9 @@ flowchart LR
 
 三模型合计 **78,777** 个可训练参数，共享模型 **27,733** 个，减少约 **65%**。同一 CPU、4 个线程、批量大小 64 的合成批次基准测试中，依次更新三个模型需要 **166.5 ms**，更新一次共享模型需要 **52.5 ms**（约 **3.17 倍**速度）。此数值只衡量前向、反向与优化器更新，完整训练、数据读取及绘图的加速比例尚未测量。
 
-**训练机 GPU 复跑。** 共享版完成了 10 月回测及 11 月重训。与该机器保存的三模型结果相比，Energy / Primary / Contingency / Regulation 的整体 MAE 分别为 **18.83 / 4.15 / 7.28 / 7.82**，三模型为 **17.17 / 3.65 / 6.77 / 7.30**。GPU 共享版检出 **18/26** 个负余量时段，无误报；该机保存的三模型结果为 **21/26**，有两次误报。此前 CPU 上的误差改善没有在这次 GPU 运行中复现。共享版作为当前默认方案，上一版仍可通过 `--three-model` 选择。
+**训练机 GPU 复跑。** 共享版完成了 10 月回测及 11 月重训。与该机器保存的三模型结果相比，Energy / Primary / Contingency / Regulation 的整体 MAE 分别为 **18.83 / 4.15 / 7.28 / 7.82**，三模型为 **17.17 / 3.65 / 6.77 / 7.30**。GPU 共享版检出 **18/26** 个负余量时段，无误报；该机保存的三模型结果为 **21/26**，有两次误报。此前 CPU 上的误差改善没有在这次 GPU 运行中复现。这是一组历史回测，后续结果见 [GPU 稳定性报告](SHARED_TCN_GPU_STABILITY_ZH.md)。
 
-运行 `run_forecast.py` 会从头训练共享模型、生成 10 月回测，再用已知历史重训并导出 11 月预测。加 `--backtest-only` 可只复现 10 月实验，加 `--three-model` 可运行上一版。
+运行 `run_forecast.py` 会从头训练共享模型、生成 10 月回测，再用已知历史重训并导出 11 月预测。加 `--backtest-only` 可只复现 10 月实验，三模型训练代码只保留在 Git 历史 `a8688ec`。
 
 [回测指标](../outputs/shared_price_margin/metrics.csv) · [10 月 13 日波形](../outputs/shared_price_margin/waveforms/daily/2026-10-13.png) · [耗时基准](../outputs/shared_price_margin/cpu_update_benchmark.json) · [训练代码](../shared_train.py)
 

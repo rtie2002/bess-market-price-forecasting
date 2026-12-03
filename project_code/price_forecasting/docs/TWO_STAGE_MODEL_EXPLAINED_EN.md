@@ -1,6 +1,8 @@
 # Two-stage four-market price forecaster: architecture, data flow, and results
 
-> This document explains the **implemented** system in [`train.py`](../train.py), [`margin_expert.py`](../margin_expert.py), and [`models/tcn.py`](../models/tcn.py). The supplied market data are synthetic. The reported October results are retrospective experiments, not verified November performance. [Chinese version](TWO_STAGE_MODEL_EXPLAINED_ZH.md).
+> Historical experiment. The separate-model training scripts were removed from the active project. To reproduce the old commands, use Git revision `a8688ec`. The current entry point is [run_forecast.py](../run_forecast.py).
+
+> This document explains the **implemented** system in [`train.py`](https://github.com/rtie2002/bess-market-price-forecasting/blob/a8688ec/project_code/price_forecasting/train.py), [`margin_expert.py`](https://github.com/rtie2002/bess-market-price-forecasting/blob/a8688ec/project_code/price_forecasting/margin_expert.py), and [`models/tcn.py`](../models/tcn.py). The supplied market data are synthetic. The reported October results are retrospective experiments, not verified November performance. [Chinese version](TWO_STAGE_MODEL_EXPLAINED_ZH.md).
 
 ## 0. The idea in one paragraph
 

@@ -13,14 +13,10 @@ import pandas as pd
 from dataset_preprocessing import PRICE_COLUMNS
 
 
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "outputs" / "tcn_first_run"
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "outputs" / "shared_price_margin"
 NAMES = ("energy", "primary", "contingency", "regulation")
-COMBINED = "combined" in sys.argv[2:]
-SHARED_RAW = "shared-raw" in sys.argv[2:]
-SHARED = "shared" in sys.argv[2:] or SHARED_RAW
-BASE_LABEL = ("Shared TCN base price" if SHARED_RAW else "Three-model baseline") if SHARED else (
-    "1h two-stage" if COMBINED else "TCN")
-EXPERT_LABEL = "Shared TCN" if SHARED else ("Combined" if COMBINED else "Margin expert")
+BASE_LABEL = "Shared TCN base price"
+EXPERT_LABEL = "Shared TCN with scarcity switch"
 if "ema" in sys.argv[2:]:
     BASE_LABEL, EXPERT_LABEL = "Raw weights", "EMA weights"
 
@@ -82,41 +78,6 @@ def plot_all_waveforms(frame: pd.DataFrame, title: str) -> Path:
 
 def main() -> None:
     metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test'")
-    fig, ax = plt.subplots(figsize=(9, 1.8))
-    ax.axis("off")
-    rows = [[market.title(), f"{row.mae_sgd_mwh:.2f}",
-             f"{row.rmse_sgd_mwh:.2f}", f"{row.spike_mae_sgd_mwh:.2f}"]
-            for market, row in zip(NAMES, metrics.itertuples())]
-    table = ax.table(cellText=rows, colLabels=["Market", "MAE", "RMSE", "Spike MAE"],
-                     bbox=[0, 0, 1, 0.82], cellLoc="center")
-    table.auto_set_font_size(False)
-    table.set_fontsize(11)
-    ax.set_title("October backtest | S$/MWh | spikes above training P99", pad=3)
-    fig.savefig(OUT / "october_metrics_table.png", dpi=170, bbox_inches="tight", pad_inches=0.06)
-    plt.close(fig)
-
-    loss = pd.read_csv(OUT / "loss_history.csv")
-    fig, ax = plt.subplots(figsize=(9, 4.5))
-    ax.plot(loss.epoch, loss.train_huber, label="Training")
-    ax.plot(loss.epoch, loss.valid_huber, label="September validation")
-    ax.set(xlabel="Epoch", ylabel="Huber loss (transformed prices)", title="TCN learning curve")
-    ax.grid(alpha=0.2)
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(OUT / "loss_history.png", dpi=170)
-    plt.close(fig)
-
-    frame = pd.read_csv(OUT / "test_predictions.csv")
-    frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
-    plot_all_waveforms(frame, "October backtest")
-
-    # These two figures were saved at the output root by older runs.
-    for old_name in ("october_price_overlay.png", "october_12_price_overlay.png"):
-        (OUT / old_name).unlink(missing_ok=True)
-
-
-def plot_margin_expert() -> None:
-    metrics = pd.read_csv(OUT / "metrics.csv").query("split == 'test'")
     frame = pd.read_csv(OUT / "test_predictions.csv")
     frame["period_sgt"] = pd.to_datetime(frame["period_sgt"], utc=True).dt.tz_convert("Asia/Singapore")
     rows = []
@@ -143,18 +104,18 @@ def plot_margin_expert() -> None:
                 bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
 
-    loss_path = OUT / ("loss_history.csv" if SHARED else "margin_tcn_loss.csv")
+    loss_path = OUT / "loss_history.csv"
     if loss_path.exists():
         loss = pd.read_csv(loss_path)
         fig, ax = plt.subplots(figsize=(9, 4))
         ax.plot(loss.epoch, loss.train_huber, label="Training")
         ax.plot(loss.epoch, loss.valid_huber, label="September validation")
-        ax.set(xlabel="Epoch", ylabel="Joint Huber loss" if SHARED else "Huber loss (scaled capacity margin)",
-               title="Shared TCN learning curve" if SHARED else "Capacity-margin TCN learning curve")
+        ax.set(xlabel="Epoch", ylabel="Joint Huber loss",
+               title="Shared TCN learning curve")
         ax.grid(alpha=0.2)
         ax.legend()
         fig.tight_layout()
-        fig.savefig(OUT / ("loss_history.png" if SHARED else "margin_tcn_loss.png"), dpi=170)
+        fig.savefig(OUT / "loss_history.png", dpi=170)
         plt.close(fig)
 
     waveforms = plot_all_waveforms(frame, f"October backtest | {BASE_LABEL} versus {EXPERT_LABEL}")
@@ -167,7 +128,4 @@ def plot_margin_expert() -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2 and sys.argv[2] == "margin_expert":
-        plot_margin_expert()
-    else:
-        main()
+    main()

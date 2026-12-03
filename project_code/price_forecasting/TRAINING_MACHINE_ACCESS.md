@@ -21,15 +21,15 @@ ssh -i "$env:USERPROFILE\.ssh\codex_nilm_ed25519" pc@100.110.55.5
 For one remote command, use the full Python path and forward-slash paths to avoid shell quoting problems:
 
 ```powershell
-ssh -i "$env:USERPROFILE\.ssh\codex_nilm_ed25519" pc@100.110.55.5 'C:/Users/PC/anaconda3/envs/nilm/python.exe D:/Raymond/BESS/project_code/price_forecasting/margin_expert.py --help'
+ssh -i "$env:USERPROFILE\.ssh\codex_nilm_ed25519" pc@100.110.55.5 'C:/Users/PC/anaconda3/envs/nilm/python.exe D:/Raymond/BESS/project_code/price_forecasting/run_forecast.py --help'
 ```
 
-To copy one local experiment script into the remote checkout:
+To update the remote checkout after publishing changes to Git:
 
 ```powershell
-scp -i "$env:USERPROFILE\.ssh\codex_nilm_ed25519" "C:\Users\Raymond Tie\Desktop\PhD\BESS\project_code\price_forecasting\margin_expert.py" "pc@100.110.55.5:D:/Raymond/BESS/project_code/price_forecasting/margin_expert.py"
+ssh -i "$env:USERPROFILE\.ssh\codex_nilm_ed25519" pc@100.110.55.5 'git -C D:/Raymond/BESS pull --ff-only'
 ```
 
-Before copying code, inspect `git -C D:/Raymond/BESS status --short` remotely so another person's changes are not overwritten. Use a unique `--run-name` for every new run. Local and GPU runs can select different checkpoints, so compare candidates on the **same machine**. Keep source data, checkpoints and generated results out of Git unless explicitly requested.
+Use a unique `--run-name` with `shared_train.py` for experiments. Local and GPU runs can select different checkpoints, so compare candidates on the **same machine**. Source data, checkpoints and generated results stay local.
 
 The current local SSH config has a default `User raymond` for this IP, which is **not** the successful Windows account. Explicitly write `pc@100.110.55.5` as above. If access fails, confirm Tailscale is connected and the remote `sshd` service is running; do not share passwords or private keys in chat.

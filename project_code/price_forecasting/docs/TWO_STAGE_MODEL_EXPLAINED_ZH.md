@@ -1,6 +1,8 @@
 # 两阶段四市场电价预测模型：从零理解、架构、数据流与实验结果
 
-> 对应当前代码：[`train.py`](../train.py)、[`margin_expert.py`](../margin_expert.py)、[`models/tcn.py`](../models/tcn.py)。本文解释**已实现的模型**，不是尚未执行的设计方案。数据是比赛提供的合成数据；文中的价格结果只代表本地回顾性实验。
+> Historical experiment. The separate-model training scripts were removed from the active project. To reproduce the old commands, use Git revision `a8688ec`. The current entry point is [run_forecast.py](../run_forecast.py).
+
+> 对应当前代码：[`train.py`](https://github.com/rtie2002/bess-market-price-forecasting/blob/a8688ec/project_code/price_forecasting/train.py)、[`margin_expert.py`](https://github.com/rtie2002/bess-market-price-forecasting/blob/a8688ec/project_code/price_forecasting/margin_expert.py)、[`models/tcn.py`](../models/tcn.py)。本文解释**已实现的模型**，不是尚未执行的设计方案。数据是比赛提供的合成数据；文中的价格结果只代表本地回顾性实验。
 
 ## 0. 先用一句话说清楚
 

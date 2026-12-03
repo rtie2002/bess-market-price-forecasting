@@ -1,29 +1,20 @@
-# TCN training and November refit settings. Run train.py to fit, backtest,
-# refit on labels available before November, and export predictions.
-# Fit preprocessing only on the training fold; all features must be available
-# at the forecast decision time (2 hours before the target period).
+# Shared TCN settings. Run run_forecast.py to fit, backtest, and export.
+# Shared features use 1h and earlier vintages. Only Energy receives the 0.5h update.
 
 data:
-  forecast_lead_hours: 2 # Lead time between forecast and market clearing
-  # Includes this forecast version and all earlier-issued versions (3h at 2h lead).
   history_window_steps: 48  # 48 half-hour periods = 24 hours
   markets: [Energy, Primary, Contingency, Regulation]
 
 split:
   # Training starts at the first available July row after 48 history steps.
   # A label enters training only if its half-hour delivery ends before the
-  # first validation decision (validation_start minus forecast_lead_hours).
+  # first validation decision (validation_start minus 1 hour).
   validation_start: "2026-09-16"
   # Validation ends by the first test decision; October is held out for backtesting.
   test_start: "2026-10-01"
 
-runs:
-  # Change these names when changing split dates to keep old results separate.
-  price: split_2p5m_0p5m
-  margin_expert: margin_tcn_expert_2p5m
-
 model:
-  name: TCNPriceForecaster
+  name: SharedForecaster
   # history_features and current_features come from the selected input columns.
   # Pass their counts when constructing the model; they are not tuning values.
   channels: 32

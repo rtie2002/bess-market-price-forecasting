@@ -1,5 +1,7 @@
 # 四市场价格预测管线（历史方案）
 
+> Historical experiment. The separate-model training scripts were removed from the active project. To reproduce the old commands, use Git revision `a8688ec`. The current entry point is [run_forecast.py](../run_forecast.py).
+
 **当前可运行的 TCN 管线请看 [TCN_PIPELINE.md](TCN_PIPELINE.md)。** 本页记录先前的传统模型实验设计；其中部分脚本已被清理，下面的旧命令不再适用。
 
 本轮实现按交易时段提前 2 小时预测 Energy、Primary、Contingency 和 Regulation 的四个价格。每个时段同时输出四个超越训练期 P99 的概率估计。点预测供 bidding 模块使用，预警指标衡量极端事件发生的可能性。
@@ -11,7 +13,7 @@
 | [data.py](../data.py) | 读取预调度和价格 CSV，验证 SGT 时区、半小时时间轴、预测发行时点和训练标签截止时间。 |
 | [features.py](../features.py) | 构造日历、净需求、历史预测窗口和稀缺度特征。审计历史报价快照并按发布时间向后匹配。 |
 | [models.py](../models.py) | 季节性中位数、Ridge、HGB、共享与独立 MLP、P99 事件分类。 |
-| [train.py](../train.py) | 回测、锁定模型选择、重训、导出预测和模型。 |
+| [train.py](https://github.com/rtie2002/bess-market-price-forecasting/blob/a8688ec/project_code/price_forecasting/train.py) | 回测、锁定模型选择、重训、导出预测和模型。 |
 | [evaluate.py](../evaluate.py) | 按市场计算 MAE、RMSE、偏差、高价幅度误差、事件误报与漏报、AP 和 Brier 分数。 |
 | [predict.py](../predict.py) | 从保存的模型与预调度输入重新生成 11 月文件。 |
 

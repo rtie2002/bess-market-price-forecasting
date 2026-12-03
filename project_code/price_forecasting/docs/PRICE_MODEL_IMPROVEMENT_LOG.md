@@ -1,5 +1,7 @@
 # Four-price model improvement log — 2026-12-02
 
+> Historical experiment. The separate-model training scripts were removed from the active project. To reproduce the old commands, use Git revision `a8688ec`. The current entry point is [run_forecast.py](../run_forecast.py).
+
 ## Protocol and what is being tested
 
 - Decision: two hours before each 30-minute target period. Inputs are only the 3 h and 2 h pre-dispatch forecast versions, forecast net demand, and calendar fields. The 1 h and 0.5 h versions, actual load/solar, realized capacity margin, and realized prices are excluded from prediction inputs.

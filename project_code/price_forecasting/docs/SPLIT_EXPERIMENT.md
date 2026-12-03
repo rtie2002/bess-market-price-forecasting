@@ -1,5 +1,7 @@
 # October backtest: two chronological training/validation splits
 
+> Historical experiment. The separate-model training scripts were removed from the active project. To reproduce the old commands, use Git revision `a8688ec`. The current entry point is [run_forecast.py](../run_forecast.py).
+
 This is a single-seed (`42`) split ablation on the unmodified TCN, with the
 current `config.yaml` settings (`batch_size: 64`). No data augmentation or
 batch normalization was used. Both runs predict the **same 1,488 October

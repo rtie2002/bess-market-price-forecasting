@@ -1,5 +1,7 @@
 # Four-market TCN: first executable run
 
+> Historical experiment. The separate-model training scripts were removed from the active project. To reproduce the old commands, use Git revision `a8688ec`. The current entry point is [run_forecast.py](../run_forecast.py).
+
 Run from the BESS project root:
 
 ```powershell

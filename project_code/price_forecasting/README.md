@@ -14,7 +14,7 @@ Every default run trains one shared TCN from scratch, evaluates it on October, a
 | `config.yaml` | Model, training, and chronological split settings |
 | `dataset_preprocessing.py` | Build the cleaned training table from the competition CSVs |
 | `shared_train.py` | Training, evaluation, and November refit for the shared TCN |
-| `train.py`, `margin_expert.py` | Shared data loading and previous three-model training |
+| `forecast_data.py`, `scarcity.py` | Shared data loading, capacity-margin labels, and price switching |
 | `models/tcn.py` | Shared neural network architecture |
 | `plot_results.py` | Report and waveform renderer used by the entry point |
 | `experiments/` | Standalone research trials and diagnostic plots |
@@ -25,10 +25,10 @@ The main reports are in `outputs/shared_price_margin/`:
 
 - `november_predictions.csv` contains 1,440 rows with the timestamp and four price columns.
 - `november_diagnostics.csv` adds predicted capacity margin and the scarcity trigger.
-- `metrics.csv` and `october_metrics_comparison.png` compare the shared forecast with saved three-model results when available.
+- `metrics.csv` and `october_metrics_comparison.png` show the shared forecast before and after the scarcity switch.
 - `waveforms/` contains full-month, weekly, and daily October overlays.
 
-The full training run can take several minutes and overwrites the previous shared outputs. Use `--backtest-only` to train and produce only the October metrics and waveforms. The older three-model pipeline is available with `--three-model`; its files remain in `outputs/combined_forecast/`.
+The full training run can take several minutes and overwrites the previous shared outputs. Use `--backtest-only` to train and produce only the October metrics and waveforms. Historical three-model results remain in `outputs/combined_forecast/`; the former training code is available in Git history at `a8688ec`.
 
 ## Research scripts
 
@@ -36,10 +36,11 @@ These scripts are outside the one-click workflow. Keep them for reproduction and
 
 | Scripts in `experiments/` | Purpose |
 | --- | --- |
-| `combine_conditioned_price.py`, `energy_vintage_residual.py`, `ensemble_margin.py` | Alternative blends, residual corrections, and seed averaging |
-| `margin_decomposition.py`, `margin_outage_extrapolation.py`, `margin_stress_feature.py` | Historical capacity-margin experiments |
-| `event_holdout.py`, `scarcity_detector.py`, `plot_forecast_vintages.py` | Historical event validation, diagnostic classifier, and vintage comparison |
+| `plot_ema_comparison.py` | Compare and plot the shared TCN's ordinary and EMA checkpoints |
+| `event_holdout.py` | Validate the shared TCN on forward historical scarcity holdouts |
+| `plot_forecast_vintages.py`, `plot_paired_gpu_comparison.py`, `ensemble_margin.py` | Reproduce figures or scores from saved historical forecasts |
+| `scarcity_detector.py` | Independent historical scarcity diagnostic |
 
-From the `price_forecasting` directory, run a research module with `python -m experiments.energy_vintage_residual`, replacing the module name for the chosen trial. The architecture diagrams can be regenerated there with `python -m figures.plot_energy_model_architecture`.
+From the `price_forecasting` directory, run a research module with `python -m experiments.plot_ema_comparison`, replacing the module name for the chosen trial. The architecture diagrams can be regenerated there with `python -m figures.plot_energy_model_architecture`.
 
 See the [Energy model architecture and results](docs/ENERGY_FORECAST_VINTAGE_EXPERIMENT_ZH.md), [experiment history](docs/PRICE_MODEL_IMPROVEMENT_LOG.md), and [training-machine access](TRAINING_MACHINE_ACCESS.md).

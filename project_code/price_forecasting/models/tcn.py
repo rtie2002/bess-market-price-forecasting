@@ -1,9 +1,4 @@
-"""A small temporal convolutional network for four market prices.
-
-Inputs are a historical window [batch, time, history_features] and features
-known for the target period [batch, current_features]. Both must be assembled
-using only information published by the forecast decision time.
-"""
+"""Shared causal TCN for four market prices and capacity margin."""
 
 import torch
 from torch import nn
@@ -33,55 +28,28 @@ class CausalBlock(nn.Module):
         return self.activation(x + residual)
 
 
-class TCNPriceForecaster(nn.Module):
-    """Predict Energy, Primary, Contingency, and Regulation prices.
+class SharedForecaster(nn.Module):
+    """Encode one history window for four price heads and one margin head."""
 
-    ``history``: [batch, window, history_features], oldest step first.
-    ``current``: [batch, current_features], known target-period forecasts.
-    Default output: [batch, 4], one point forecast per market in that order.
-    ``n_outputs=1`` reuses the encoder for a scalar auxiliary target.
-    """
-
-    MARKETS = ("Energy", "Primary", "Contingency", "Regulation")
-
-    def __init__(self, history_features: int, current_features: int,
-                 channels: int = 32, levels: int = 4,
-                 kernel_size: int = 3, dropout: float = 0.1,
-                 head_hidden: int = 16, n_outputs: int = 4,
-                 condition_current: bool = False) -> None:
+    def __init__(self, features, latest_features, channels=32, levels=4,
+                 kernel_size=3, dropout=0.1, head_hidden=16):
         super().__init__()
-        blocks = []
-        for level in range(levels):
-            blocks.append(CausalBlock(
-                history_features if level == 0 else channels,
-                channels, dilation=2 ** level,
-                kernel_size=kernel_size, dropout=dropout,
-            ))
-        self.tcn = nn.Sequential(*blocks)
-        # Feature-conditioned affine modulation of the historical context.
-        # Zero initialization starts from the original TCN's forward path.
-        self.condition = (nn.Linear(current_features, 2 * channels)
-                          if condition_current else None)
-        if self.condition is not None:
-            nn.init.zeros_(self.condition.weight)
-            nn.init.zeros_(self.condition.bias)
-
-        # The four heads share a history encoder but can learn different prices.
-        self.heads = nn.ModuleList([
-            nn.Sequential(
-                nn.Linear(channels + current_features, head_hidden),
-                nn.ReLU(),
-                nn.Linear(head_hidden, 1),
-            )
-            for _ in range(n_outputs)
+        self.tcn = nn.Sequential(*[
+            CausalBlock(features if level == 0 else channels, channels,
+                        dilation=2 ** level, kernel_size=kernel_size, dropout=dropout)
+            for level in range(levels)
         ])
+        # Preserve checkpoint keys and initialization order from the validated shared model.
+        self.heads = nn.ModuleList([
+            nn.Sequential(nn.Linear(channels + features, head_hidden),
+                          nn.ReLU(), nn.Linear(head_hidden, 1))
+            for _ in range(5)
+        ])
+        self.heads[0] = nn.Sequential(nn.Linear(channels + features + latest_features, head_hidden),
+                                      nn.ReLU(), nn.Linear(head_hidden, 1))
 
-    def forward(self, history: torch.Tensor,
-                current: torch.Tensor) -> torch.Tensor:
-        history = history.transpose(1, 2)  # [batch, features, time]
-        context = self.tcn(history)[:, :, -1]  # latest causal state
-        if self.condition is not None:
-            gamma, beta = self.condition(current).chunk(2, dim=1)
-            context = context * (1.0 + gamma) + beta
-        features = torch.cat((context, current), dim=1)
-        return torch.cat([head(features) for head in self.heads], dim=1)
+    def forward(self, history, current, latest):
+        context = self.tcn(history.transpose(1, 2))[:, :, -1]
+        shared = torch.cat((context, current), dim=1)
+        energy = self.heads[0](torch.cat((shared, latest), dim=1))
+        return torch.cat([energy, *(head(shared) for head in self.heads[1:])], dim=1)

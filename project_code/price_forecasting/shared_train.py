@@ -14,28 +14,12 @@ from torch.utils.data import DataLoader, Dataset
 import yaml
 
 from dataset_preprocessing import PRICE_COLUMNS
-from margin_expert import adjust_prices, read_margins
-from models.tcn import TCNPriceForecaster
-from train import HERE, WIDE_CSV, PriceWindows, make_dataloaders, make_november_inputs
+from forecast_data import HERE, WIDE_CSV, PriceWindows, make_dataloaders, make_november_inputs
+from models.tcn import SharedForecaster
+from scarcity import adjust_prices, read_margins
 
 
 SIGNALS = ("forecast_load_mw", "forecast_solar_mw", "known_outage_mw_at_issue")
-
-
-class SharedForecaster(TCNPriceForecaster):
-    """One history encoder, four price heads and one capacity margin head."""
-
-    def __init__(self, features, latest_features, channels, levels, kernel_size, dropout, head_hidden):
-        super().__init__(features, features, channels, levels, kernel_size, dropout,
-                         head_hidden, n_outputs=5)
-        self.heads[0] = nn.Sequential(nn.Linear(channels + features + latest_features, head_hidden),
-                                      nn.ReLU(), nn.Linear(head_hidden, 1))
-
-    def forward(self, history, current, latest):
-        context = self.tcn(history.transpose(1, 2))[:, :, -1]
-        shared = torch.cat((context, current), dim=1)
-        energy = self.heads[0](torch.cat((shared, latest), dim=1))
-        return torch.cat([energy, *(head(shared) for head in self.heads[1:])], dim=1)
 
 
 class JointWindows(Dataset):
@@ -242,7 +226,14 @@ def main():
     parser.add_argument("--backtest-only", action="store_true")
     parser.add_argument("--refit-only", action="store_true",
                         help="Run only the November refit using the saved selected epoch")
+    parser.add_argument("--validation-start", help="Custom date for a historical validation fold")
+    parser.add_argument("--test-start", help="First target date for a historical test fold")
+    parser.add_argument("--test-end", help="Exclusive end date for a historical test fold")
     args = parser.parse_args()
+    if any((args.validation_start, args.test_start, args.test_end)) and (
+        not args.backtest_only or args.refit_only
+    ):
+        parser.error("Custom dates require --backtest-only")
     if args.ema_decay is not None and (not 0 < args.ema_decay < 1 or not args.backtest_only
                                        or args.refit_only):
         parser.error("--ema-decay requires --backtest-only and a decay strictly between zero and one")
@@ -265,7 +256,8 @@ def main():
     out = HERE / "outputs" / args.run_name
     out.mkdir(parents=True, exist_ok=True)
 
-    original, scales = make_dataloaders(forecast_lead_hours=1.0)
+    original, scales = make_dataloaders(validation_start=args.validation_start,
+                                        test_start=args.test_start, test_end=args.test_end)
     windows = {split: loader.dataset for split, loader in original.items()}
     fit = windows["train"].indices
     margin = read_margins()
@@ -337,37 +329,30 @@ def main():
     actual = scales["inverse_prices"](windows["test"].targets[test].numpy())
     base = scales["inverse_prices"](prediction[:, :4])
     predicted_margin = prediction[:, 4] * margin_width + margin_center
-    severe_prices = np.median(fit_prices[margin[fit] < 0], axis=0)
+    fit_scarce = margin[fit] < 0
+    severe_prices = np.median(fit_prices[fit_scarce], axis=0) if fit_scarce.any() else None
     final, triggered = adjust_prices(base, predicted_margin, severe_prices)
 
-    reference_path = HERE / "outputs" / "combined_forecast" / "test_predictions.csv"
-    reference = pd.read_csv(reference_path) if reference_path.is_file() else None
     periods = windows["test"].target_periods
-    if reference is not None:
-        labels = reference[[f"actual_{market}" for market in PRICE_COLUMNS]]
-        if (not pd.to_datetime(reference.period_sgt, utc=True).equals(pd.to_datetime(periods, utc=True))
-                or not np.allclose(labels, actual, rtol=0, atol=0.001)):
-            print("Skipping the saved three-model comparison because October targets differ.", flush=True)
-            reference = None
     result = pd.DataFrame({"period_sgt": periods,
                            "predicted_capacity_margin_mw": predicted_margin,
                            "margin_expert_activated": triggered})
     rows = []
     for k, market in enumerate(PRICE_COLUMNS):
         observed = actual[:, k]
-        previous = base[:, k] if reference is None else reference[f"predicted_{market}"].to_numpy()
+        previous = base[:, k]
         result[f"actual_{market}"] = observed
         result[f"baseline_{market}"] = previous
         result[f"predicted_{market}"] = final[:, k]
         p99 = np.percentile(fit_prices[:, k], 99)
         spike = observed >= p99
-        comparison = "Shared TCN without scarcity switch" if reference is None else "Three-model baseline"
+        comparison = "Shared TCN without scarcity switch"
         for method, values in ((comparison, previous), ("Shared TCN", final[:, k])):
             error = values - observed
             rows.append({"split": "test", "method": method, "market": market,
                          "mae_sgd_mwh": np.abs(error).mean(),
                          "rmse_sgd_mwh": np.sqrt(np.mean(error**2)),
-                         "spike_mae_sgd_mwh": np.abs(error[spike]).mean(),
+                         "spike_mae_sgd_mwh": np.abs(error[spike]).mean() if spike.any() else np.nan,
                          "train_p99_threshold": p99})
     result.to_csv(out / "test_predictions.csv", index=False)
     summary = pd.DataFrame(rows)
@@ -378,12 +363,9 @@ def main():
                "deterministic": args.deterministic, "margin_near_zero_weight": gain,
                "best_epoch": best_epoch, "trainable_parameters": sum(p.numel() for p in model.parameters()),
                "true_scarce_periods": int(scarce.sum()),
+               "scarcity_prices_available": severe_prices is not None,
                "caught": int((scarce & triggered).sum()),
-               "false_alarms": int((~scarce & triggered).sum()), "reference_available": reference is not None}
-    if reference is not None:
-        prior_trigger = reference.margin_expert_activated.to_numpy(dtype=bool)
-        details.update(baseline_caught=int((scarce & prior_trigger).sum()),
-                       baseline_false_alarms=int((~scarce & prior_trigger).sum()))
+               "false_alarms": int((~scarce & triggered).sum())}
     (out / "settings.json").write_text(json.dumps(details, indent=2), encoding="utf-8")
     print(summary.to_string(index=False), flush=True)
     print(json.dumps(details, indent=2), flush=True)

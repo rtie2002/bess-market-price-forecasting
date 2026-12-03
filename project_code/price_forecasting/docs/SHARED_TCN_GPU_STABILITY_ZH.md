@@ -43,7 +43,7 @@
 
 在同一台 RTX 4090 上预先指定种子 **11、27、99**。每个种子从头训练一次三模型方案和一次共享方案，不加载既有模型。两边使用原来的训练和验证切分口径、相同的 1,488 个十月目标时段、相同的逐市场 P99 阈值和 0 MW 切换。三模型内部保留 0.5h 价格模型和 1h 模型原有的标签可用边界。计时包含该方案的训练、验证、导出回测预测与子进程启动，不包含 11 月重训或绘图。
 
-在训练机的 `project_code/price_forecasting` 目录运行 `python -m experiments.paired_gpu_comparison`。脚本将结果写到 `outputs/paired_gpu_comparison`。运行 `python -m experiments.plot_paired_gpu_comparison` 生成比较图和每个种子的 10 月 13 日波形。
+历史分开训练对照可在 Git 版本 `a8688ec` 中复现，原有结果保存在 `outputs/paired_gpu_comparison`。当前默认训练只有共享 TCN。
 
 | 市场 | 分开：整体 MAE | 共享：整体 MAE | 分开：尖峰 MAE | 共享：尖峰 MAE |
 | --- | ---: | ---: | ---: | ---: |
