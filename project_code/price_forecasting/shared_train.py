@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from time import perf_counter
 
 import numpy as np
@@ -58,7 +59,7 @@ def fit_scale(values):
     return center, np.where(width == 0, 1.0, width)
 
 
-def run_epoch(model, loader, device, loss_fn, optimizer=None):
+def run_epoch(model, loader, device, loss_fn, optimizer=None, margin_boundary=None):
     model.train(optimizer is not None)
     total = 0.0
     with torch.set_grad_enabled(optimizer is not None):
@@ -66,7 +67,16 @@ def run_epoch(model, loader, device, loss_fn, optimizer=None):
             history, current, latest, target = (value.to(device) for value in (history, current, latest, target))
             predicted = model(history, current, latest)
             # Four price errors count together as one task. Margin has equal task weight.
-            loss = loss_fn(predicted[:, :4], target[:, :4]) + loss_fn(predicted[:, 4], target[:, 4])
+            if margin_boundary is None:
+                margin_loss = loss_fn(predicted[:, 4], target[:, 4])
+            else:
+                center, width, gain = margin_boundary
+                distance_mw = (target[:, 4] * width + center).abs()
+                weights = 1 + gain * torch.exp(-distance_mw / 300)
+                errors = nn.functional.huber_loss(predicted[:, 4], target[:, 4],
+                                                  delta=loss_fn.delta, reduction="none")
+                margin_loss = (errors * weights).mean()
+            loss = loss_fn(predicted[:, :4], target[:, :4]) + margin_loss
             if optimizer is not None:
                 optimizer.zero_grad()
                 loss.backward()
@@ -96,7 +106,7 @@ def make_optimizer(model, settings):
                              weight_decay=settings["weight_decay"])
 
 
-def refit_november(config, raw, margin, scales, best_epoch, device, out):
+def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_gain=0.0):
     """Refit once on eligible July–October labels and predict each November period."""
     training = config["training"]
     time = pd.to_datetime(raw.period_sgt, utc=True).dt.tz_convert("Asia/Singapore")
@@ -136,8 +146,9 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out):
     optimizer = make_optimizer(model, training)
     loss_fn = nn.HuberLoss(delta=training["huber_delta"])
     losses = []
+    boundary = (margin_center, margin_width, margin_gain) if margin_gain else None
     for epoch in range(1, best_epoch + 1):
-        loss = run_epoch(model, loader, device, loss_fn, optimizer)
+        loss = run_epoch(model, loader, device, loss_fn, optimizer, boundary)
         losses.append({"epoch": epoch, "train_huber": loss})
         if epoch == 1 or epoch % 10 == 0 or epoch == best_epoch:
             print(f"November refit {epoch:03d}/{best_epoch} train {loss:.4f}", flush=True)
@@ -181,15 +192,32 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-name", default="shared_price_margin")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--seed", type=int, help="Override the training seed for a controlled experiment")
+    parser.add_argument("--deterministic", action="store_true",
+                        help="Require deterministic PyTorch operations within this environment")
+    parser.add_argument("--margin-near-zero-weight", type=float, default=0.0,
+                        help="Extra training weight for margin labels near the 0 MW switch")
     parser.add_argument("--backtest-only", action="store_true")
     parser.add_argument("--refit-only", action="store_true",
                         help="Run only the November refit using the saved selected epoch")
     args = parser.parse_args()
+    if not np.isfinite(args.margin_near_zero_weight) or args.margin_near_zero_weight < 0:
+        parser.error("--margin-near-zero-weight must be finite and nonnegative")
+    if args.deterministic:
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cudnn.benchmark = False
     config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
     training = config["training"]
+    if args.seed is not None:
+        training["seed"] = args.seed
     torch.manual_seed(training["seed"])
     torch.set_num_threads(min(4, torch.get_num_threads()))
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if args.device == "cuda" and not torch.cuda.is_available():
+        parser.error("CUDA is not available in this Python environment")
+    device = torch.device(("cuda" if torch.cuda.is_available() else "cpu")
+                          if args.device == "auto" else args.device)
     out = HERE / "outputs" / args.run_name
     out.mkdir(parents=True, exist_ok=True)
 
@@ -208,7 +236,9 @@ def main():
             raise ValueError("Latest forecast rows do not match the training windows")
     if args.refit_only:
         settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))
-        refit_november(config, raw, margin, scales, settings["best_epoch"], device, out)
+        training["seed"] = settings.get("seed", training["seed"])
+        refit_november(config, raw, margin, scales, settings["best_epoch"], device, out,
+                       settings.get("margin_near_zero_weight", 0.0))
         return
     latest = latest_features(raw)
     latest_center, latest_width = fit_scale(latest[fit])
@@ -225,10 +255,12 @@ def main():
     loss_fn = nn.HuberLoss(delta=training["huber_delta"])
     records = []
     best_loss, best_epoch = float("inf"), 0
+    gain = args.margin_near_zero_weight
+    boundary = (margin_center, margin_width, gain) if gain else None
     started = perf_counter()
     print(f"Training one shared model on {device}", flush=True)
     for epoch in range(1, training["max_epochs"] + 1):
-        train_loss = run_epoch(model, loaders["train"], device, loss_fn, optimizer)
+        train_loss = run_epoch(model, loaders["train"], device, loss_fn, optimizer, boundary)
         valid_loss = run_epoch(model, loaders["valid"], device, loss_fn)
         records.append({"epoch": epoch, "train_huber": train_loss, "valid_huber": valid_loss})
         if valid_loss < best_loss:
@@ -288,7 +320,9 @@ def main():
     summary = pd.DataFrame(rows)
     summary.to_csv(out / "metrics.csv", index=False)
     scarce = margin[test] < 0
-    details = {"device": str(device), "training_seconds": elapsed, "epochs": len(records),
+    details = {"device": str(device), "torch_version": str(torch.__version__),
+               "seed": training["seed"], "training_seconds": elapsed, "epochs": len(records),
+               "deterministic": args.deterministic, "margin_near_zero_weight": gain,
                "best_epoch": best_epoch, "trainable_parameters": sum(p.numel() for p in model.parameters()),
                "true_scarce_periods": int(scarce.sum()),
                "caught": int((scarce & triggered).sum()),
@@ -301,7 +335,7 @@ def main():
     print(summary.to_string(index=False), flush=True)
     print(json.dumps(details, indent=2), flush=True)
     if not args.backtest_only:
-        refit_november(config, raw, margin, scales, best_epoch, device, out)
+        refit_november(config, raw, margin, scales, best_epoch, device, out, gain)
 
 
 if __name__ == "__main__":

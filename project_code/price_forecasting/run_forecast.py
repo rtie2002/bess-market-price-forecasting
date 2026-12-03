@@ -117,8 +117,12 @@ def main():
     mode.add_argument("--backtest-only", action="store_true", help="Train from scratch for the October comparison only")
     mode.add_argument("--export-only", action="store_true", help="Use previously saved November forecasts")
     parser.add_argument("--three-model", action="store_true", help="Run the previous three-model comparison pipeline")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto",
+                        help="Select the shared TCN training device")
     parser.add_argument("--skip-plots", action="store_true")
     args = parser.parse_args()
+    if args.three_model and args.device != "auto":
+        parser.error("--device applies to the shared TCN")
     conda_prefix = os.environ.get("CONDA_PREFIX")
     if conda_prefix and ".venv" in Path(sys.executable).parts:
         conda_python = Path(conda_prefix) / "python.exe"
@@ -133,6 +137,8 @@ def main():
             print(f"Saved forecast: {forecast}", flush=True)
             return
         options = ["--backtest-only"] if args.backtest_only else []
+        if args.device != "auto":
+            options.extend(["--device", args.device])
         command("shared_train.py", *options)
         if not args.skip_plots:
             settings = json.loads((SHARED_OUT / "settings.json").read_text(encoding="utf-8"))
