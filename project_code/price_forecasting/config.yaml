@@ -1,6 +1,11 @@
 # Shared TCN settings. Run run_forecast.py to fit, backtest, and export.
 # Shared features use 1h and earlier vintages. Only Energy receives the 0.5h update.
 
+experiment:
+  name: adaln_fixed_50mw
+  calendar_fusion: adaln_only
+  scarcity_threshold_mw: 50.0  # Switch four prices when the predicted margin is below this value.
+
 data:
   history_window_steps: 48  # 48 half-hour periods = 24 hours
   markets: [Energy, Primary, Contingency, Regulation]

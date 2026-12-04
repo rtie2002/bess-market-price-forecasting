@@ -22,6 +22,6 @@ python -m pip install -r requirements.txt
 python project_code/price_forecasting/run_forecast.py
 ```
 
-The entry point trains one shared TCN from scratch on every run and saves its November forecast and October report in `project_code/price_forecasting/outputs/shared_price_margin/`. The network predicts four prices and one capacity margin. Only the Energy head receives the additional 0.5h forecast update. Use `--backtest-only` for an October-only training run.
+The entry point trains the shared AdaLN TCN from scratch and saves its November forecast and October report in `project_code/price_forecasting/outputs/adaln_fixed_50mw/`. The network predicts four prices and one capacity margin. Only the Energy head receives the additional 0.5h forecast update. The forecast triggers scarcity prices when the predicted margin is below +50 MW. Use `--backtest-only` for an October-only training run.
 
 See the [forecasting workflow and folder guide](project_code/price_forecasting/README.md).

@@ -19,10 +19,11 @@ def read_margins() -> np.ndarray:
 
 
 def adjust_prices(base: np.ndarray, predicted_margin: np.ndarray,
-                  severe_prices: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
-    """Use training-event price medians only where predicted margin is negative."""
+                  severe_prices: np.ndarray | None, *,
+                  threshold_mw: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Use training-event price medians below the forecast-margin threshold in MW."""
     adjusted = base.copy()
-    triggered = predicted_margin < 0.0
+    triggered = predicted_margin < threshold_mw
     if severe_prices is not None:
         adjusted[triggered] = severe_prices
     return adjusted, triggered

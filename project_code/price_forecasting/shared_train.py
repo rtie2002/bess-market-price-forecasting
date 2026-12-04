@@ -136,7 +136,8 @@ def save_ema_comparison(out, periods, actual, raw_prices, ema_prices, ema_margin
     print(summary.to_string(index=False), flush=True)
 
 
-def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_gain=0.0):
+def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_gain=0.0, *,
+                   scarcity_threshold_mw=0.0):
     """Refit once on eligible July–October labels and predict each November period."""
     training = config["training"]
     time = pd.to_datetime(raw.period_sgt, utc=True).dt.tz_convert("Asia/Singapore")
@@ -201,7 +202,8 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_
     base = y_center + y_width * np.sinh(prediction[:, :4])
     predicted_margin = prediction[:, 4] * margin_width + margin_center
     severe_prices = np.median(prices[fit][margin[fit] < 0], axis=0)
-    final, triggered = adjust_prices(base, predicted_margin, severe_prices)
+    final, triggered = adjust_prices(base, predicted_margin, severe_prices,
+                                     threshold_mw=scarcity_threshold_mw)
     if not np.isfinite(final).all() or not np.isfinite(predicted_margin).all():
         raise ValueError("November contains non-finite model predictions")
     forecast = pd.DataFrame(final, columns=PRICE_COLUMNS)
@@ -213,6 +215,7 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_
     pd.DataFrame(losses).to_csv(out / "november_refit_loss.csv", index=False)
     metadata = {"fit_samples": len(fit), "epochs": best_epoch, "input_columns": columns,
                 "model": config["model"],
+                "scarcity_threshold_mw": scarcity_threshold_mw,
                 "history_window_steps": window, "training_last_period": str(time.iloc[fit[-1]]),
                 "first_november_decision": str(first_decision), "triggers": int(triggered.sum()),
                 "x_median": x_center.tolist(), "x_scale": x_width.tolist(),
@@ -231,6 +234,8 @@ def main():
     parser.add_argument("--seed", type=int, help="Override the training seed for a controlled experiment")
     parser.add_argument("--calendar-fusion", choices=CALENDAR_FUSIONS,
                         help="Override the calendar architecture for a new experiment")
+    parser.add_argument("--scarcity-threshold-mw", type=float,
+                        help="Set the forecast-margin switch threshold in MW (default: 0)")
     parser.add_argument("--deterministic", action="store_true",
                         help="Require deterministic PyTorch operations within this environment")
     parser.add_argument("--margin-near-zero-weight", type=float, default=0.0,
@@ -254,6 +259,10 @@ def main():
         parser.error("--margin-near-zero-weight must be finite and nonnegative")
     if args.refit_only and args.calendar_fusion is not None:
         parser.error("--refit-only uses the architecture saved by the backtest")
+    if args.scarcity_threshold_mw is not None and not np.isfinite(args.scarcity_threshold_mw):
+        parser.error("--scarcity-threshold-mw must be finite")
+    if args.refit_only and args.scarcity_threshold_mw is not None:
+        parser.error("--refit-only uses the scarcity threshold saved by the backtest")
     if args.deterministic:
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
         torch.use_deterministic_algorithms(True)
@@ -263,11 +272,13 @@ def main():
         config["model"]["calendar_fusion"] = args.calendar_fusion
     out = HERE / "outputs" / args.run_name
     training = config["training"]
+    scarcity_threshold_mw = 0.0 if args.scarcity_threshold_mw is None else args.scarcity_threshold_mw
     if args.seed is not None:
         training["seed"] = args.seed
     if args.refit_only:
         settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))
         training["seed"] = settings.get("seed", training["seed"])
+        scarcity_threshold_mw = settings.get("scarcity_threshold_mw", 0.0)
         # Resolve the saved architecture before choosing continuous input columns.
         config["model"].update(settings.get("model", {"calendar_fusion": "baseline"}))
     calendar_fusion = config["model"].get("calendar_fusion", "baseline")
@@ -298,7 +309,8 @@ def main():
             raise ValueError("Latest forecast rows do not match the training windows")
     if args.refit_only:
         refit_november(config, raw, margin, scales, settings["best_epoch"], device, out,
-                       settings.get("margin_near_zero_weight", 0.0))
+                       settings.get("margin_near_zero_weight", 0.0),
+                       scarcity_threshold_mw=scarcity_threshold_mw)
         return
     latest = latest_features(raw)
     latest_center, latest_width = fit_scale(latest[fit])
@@ -322,7 +334,8 @@ def main():
     gain = args.margin_near_zero_weight
     boundary = (float(margin_center), float(margin_width), gain) if gain else None
     started = perf_counter()
-    print(f"Training one shared model on {device} (calendar: {model.calendar_fusion})", flush=True)
+    print(f"Training one shared model on {device} (calendar: {model.calendar_fusion}, "
+          f"scarcity threshold: {scarcity_threshold_mw:+g} MW)", flush=True)
     for epoch in range(1, training["max_epochs"] + 1):
         active_ema = ema if epoch > ema_warmup else None
         train_loss = run_epoch(model, loaders["train"], device, loss_fn, optimizer, boundary, active_ema)
@@ -355,7 +368,8 @@ def main():
     predicted_margin = prediction[:, 4] * margin_width + margin_center
     fit_scarce = margin[fit] < 0
     severe_prices = np.median(fit_prices[fit_scarce], axis=0) if fit_scarce.any() else None
-    final, triggered = adjust_prices(base, predicted_margin, severe_prices)
+    final, triggered = adjust_prices(base, predicted_margin, severe_prices,
+                                     threshold_mw=scarcity_threshold_mw)
 
     periods = windows["test"].target_periods
     result = pd.DataFrame({"period_sgt": periods,
@@ -384,6 +398,7 @@ def main():
     scarce = margin[test] < 0
     details = {"device": str(device), "torch_version": str(torch.__version__),
                "model": config["model"],
+               "scarcity_threshold_mw": scarcity_threshold_mw,
                "input_columns": list(scales["input_columns"]),
                "training_last_period": scales["training_last_period"],
                "validation_start": scales["validation_start"], "test_start": scales["test_start"],
@@ -407,13 +422,15 @@ def main():
         ema_prediction = predict(ema.module, loaders["test"], device)
         ema_prices = scales["inverse_prices"](ema_prediction[:, :4])
         ema_margin = ema_prediction[:, 4] * margin_width + margin_center
-        ema_final, ema_gate = adjust_prices(ema_prices, ema_margin, severe_prices)
+        ema_final, ema_gate = adjust_prices(ema_prices, ema_margin, severe_prices,
+                                           threshold_mw=scarcity_threshold_mw)
         save_ema_comparison(out, periods, actual, final, ema_final, ema_margin, scarce,
                             np.percentile(fit_prices, 99, axis=0), triggered, ema_gate,
                             dict(details, ema_decay=args.ema_decay, ema_warmup_epochs=ema_warmup,
                                  best_ema_epoch=best_ema_epoch, best_ema_valid_huber=best_ema_loss))
     if not args.backtest_only:
-        refit_november(config, raw, margin, scales, best_epoch, device, out, gain)
+        refit_november(config, raw, margin, scales, best_epoch, device, out, gain,
+                       scarcity_threshold_mw=scarcity_threshold_mw)
 
 
 if __name__ == "__main__":

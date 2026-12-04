@@ -8,7 +8,6 @@ import sys
 
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE / "outputs" / "shared_price_margin"
 
 
 def command(script, *args):
@@ -31,20 +30,29 @@ def main():
         if conda_python.is_file():
             raise SystemExit(subprocess.call([str(conda_python), __file__, *sys.argv[1:]]))
 
+    import yaml
+
+    config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
+    experiment = config["experiment"]
+    out = HERE / "outputs" / experiment["name"]
     if args.export_only:
-        forecast = OUT / "november_predictions.csv"
+        forecast = out / "november_predictions.csv"
         if not forecast.is_file():
             raise SystemExit("Shared TCN forecast is missing. Run without --export-only to generate it.")
         print(f"Saved forecast: {forecast}", flush=True)
         return
 
-    options = ["--backtest-only"] if args.backtest_only else []
+    options = ["--run-name", experiment["name"],
+               "--calendar-fusion", experiment["calendar_fusion"],
+               "--scarcity-threshold-mw", str(experiment["scarcity_threshold_mw"])]
+    if args.backtest_only:
+        options.append("--backtest-only")
     if args.device != "auto":
         options.extend(["--device", args.device])
     command("shared_train.py", *options)
     if not args.skip_plots:
-        command("plot_results.py", str(OUT))
-    print(f"Results: {OUT}", flush=True)
+        command("plot_results.py", str(out))
+    print(f"Results: {out}", flush=True)
 
 
 if __name__ == "__main__":

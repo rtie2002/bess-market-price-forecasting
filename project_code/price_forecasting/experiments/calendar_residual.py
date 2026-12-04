@@ -63,7 +63,7 @@ def read_fold(folder, margin_truth):
         price_iqr=np.asarray(settings["price_iqr"]),
         scarcity_prices=np.asarray(settings["scarcity_prices"]),
     )
-    forecast, _ = fold.apply_threshold(fold.raw, 0)
+    forecast, _ = fold.apply_threshold(fold.raw, settings.get("scarcity_threshold_mw", 0.0))
     # Verify that the experiment reproduces the original price switch before changing it.
     np.testing.assert_allclose(forecast, frame[[f"predicted_{c}" for c in PRICE_COLUMNS]].to_numpy())
     return fold
@@ -187,7 +187,7 @@ def plot_waveforms(periods, series, start, end, path, title, visible):
     for k, ax in enumerate(axes):
         for name in visible:
             ax.plot(periods[interval], series[name][interval.to_numpy(), k], lw=1.5,
-                    label=name, linestyle=styles[name], color=colors[name])
+                    label=name, linestyle=styles.get(name, "-"), color=colors.get(name, "#912e65"))
         ax.set_ylabel(f"{MARKETS[k]}\nS$/MWh" + (" eq." if k else ""))
         ax.grid(alpha=0.22)
     axes[0].legend(loc="upper right", ncol=3)

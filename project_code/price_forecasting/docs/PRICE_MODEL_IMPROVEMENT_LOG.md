@@ -221,3 +221,20 @@ Added only the 3h-to-2h load and solar differences. October MAE (Energy / Primar
 ### 0.5h Energy correction and 1h scarcity gate
 
 On the same 1,488 October targets and 37 Energy P99 periods, Energy MAE / ordinary MAE / spike MAE were: 1h baseline 19.770 / 11.637 / 338.728; 0.5h direct concat 18.398 / 9.034 / 385.618; 0.5h base price with 1h gate 17.164 / 9.034 / 335.971; additive correction 18.378 / 10.069 / 344.217; gated correction 18.379 / 10.050 / 345.022. Both MLPs used 705 ordinary September rows. That month also selected the saved 1h checkpoint, so this is an exploratory backtest rather than a clean rolling-origin residual fit. Both MLPs leave all 21 original scarcity activations unchanged. The simple price/gate combination is the strongest observed Energy candidate and requires chronological event-held-out validation. Auxiliary service outputs were not modified by the candidate. [Metrics](../outputs/energy_vintage_residual/metrics_comparison.png) and [October 13 waveform](../outputs/energy_vintage_residual/october_13_energy.png).
+
+## Adaptive scarcity switch with frozen AdaLN
+
+This GPU experiment trained a four-weight switch separately from the shared AdaLN TCN. The switch uses the 1h net-demand and outage forecasts and their revisions relative to the 2h forecasts. A linear layer followed by `tanh` predicts a threshold between −150 and +150 MW. When the frozen TCN's predicted margin falls below that threshold, the switch sends each market to its existing training-set scarcity median. The TCN checkpoint and all four scarcity medians are held fixed across the October comparisons.
+
+The switch was fitted on 336 forward-predicted July–August rows with three negative-margin half-hours from one event. September calibration used 1,102 forward-predicted rows with one negative-margin half-hour. The selection rule allowed at most one additional false activation over the fixed 0 MW switch and broke ties in favor of fewer false activations and the simpler switch. It retained 0 MW.
+
+| October switch | Negative-margin half-hours detected | False activations | Energy MAE | Energy P99 spike MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed 0 MW, selected in September | 21/26 | 0 | 15.30 | 306.98 |
+| Adaptive with 50% adjustment | 23/26 | 2 | 15.27 | 305.97 |
+| Full adaptive adjustment | 25/26 | 7 | 16.59 | 359.24 |
+| Fixed +50 MW, October diagnostic | 23/26 | 1 | 14.81 | 287.55 |
+
+The full adaptive switch recovered four missed scarcity half-hours and increased both Energy error measures. The half adjustment yielded little net change in price accuracy. The +50 MW result is an October diagnostic. September provided one positive half-hour for selecting the switch, and the production pipeline retains its fixed 0 MW switch. Spike MAE scores half-hours above each market's training P99, which is a different target from detecting negative margins.
+
+Run `python -m experiments.adaptive_scarcity_gate --device cuda --prepare-folds` from `price_forecasting` with the archived October AdaLN run in `outputs/calendar_only/adaln_only`. Use `--october-run` to supply another location for that archived run. [All-market October metrics](../outputs/scarcity_gate/comparison/october_metrics.csv), [September selection](../outputs/scarcity_gate/comparison/september_selection.csv), and [October scarcity waveforms](../outputs/scarcity_gate/comparison/spike_waveforms.png).
