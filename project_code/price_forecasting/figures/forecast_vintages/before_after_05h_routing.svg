@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="657" viewBox="0 0 1200 657" role="img" aria-labelledby="title description">
+  <title id="title">How the 0.5h forecast update was rerouted</title>
+  <desc id="description">Before, both the price and capacity margin models used four forecast versions. After, the four-version price model supplies only Energy, while the three-version price model supplies the other three prices and the three-version margin model controls the switch for all four markets.</desc>
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#47718c"/></marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#b26b24"/></marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#357a64"/></marker>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#637384"/></marker>
+    <style>
+      text { font-family: Arial, sans-serif; fill: #192d42; }
+      .main { font-size: 30px; font-weight: 700; }
+      .heading { font-size: 21px; font-weight: 700; }
+      .label { font-size: 17px; font-weight: 700; }
+      .detail { font-size: 14px; fill: #425971; }
+      .panel { fill: #f8fafc; stroke: #c5d1dd; }
+      .blue-box { fill: #eaf3f8; stroke: #86a7bd; }
+      .orange-box { fill: #fff1e0; stroke: #d19a62; }
+      .green-box { fill: #e7f4ed; stroke: #7aa892; }
+      .gray-box { fill: #f0f3f7; stroke: #a6b6c5; }
+      .wire { fill: none; stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round; }
+      .blue { stroke: #47718c; marker-end: url(#arrow-blue); }
+      .orange { stroke: #b26b24; marker-end: url(#arrow-orange); }
+      .green { stroke: #357a64; marker-end: url(#arrow-green); }
+      .gray { stroke: #637384; marker-end: url(#arrow-gray); }
+    </style>
+  </defs>
+
+  <rect width="1200" height="657" fill="#fff"/>
+  <text x="34" y="45" class="main">Where the 0.5h forecast enters the model</text>
+  <text x="35" y="70" class="detail">Historical October backtest · price calculation and the scarcity decision follow separate paths</text>
+
+  <!-- First run: both price and scarcity models see all four releases. -->
+  <g>
+    <rect x="31" y="94" width="1138" height="221" rx="14" class="panel"/>
+    <text x="52" y="126" class="heading">Before · Four versions fed both models</text>
+    <rect x="53" y="175" width="232" height="82" rx="9" class="orange-box"/>
+    <text x="169" y="210" text-anchor="middle" class="label">3h + 2h + 1h + 0.5h</text>
+    <text x="169" y="233" text-anchor="middle" class="detail">Four forecast releases</text>
+
+    <path d="M285 216H314V178H346" class="wire orange"/>
+    <path d="M285 216H314V255H346" class="wire orange"/>
+    <rect x="346" y="148" width="323" height="60" rx="9" class="blue-box"/>
+    <text x="507.5" y="174" text-anchor="middle" class="label">Four-version price TCN</text>
+    <text x="507.5" y="195" text-anchor="middle" class="detail">Energy + three auxiliary base prices</text>
+    <rect x="346" y="225" width="323" height="60" rx="9" class="green-box"/>
+    <text x="507.5" y="251" text-anchor="middle" class="label">Four-version margin TCN</text>
+    <text x="507.5" y="272" text-anchor="middle" class="detail">Predicted capacity margin (MW)</text>
+
+    <path d="M669 178H702V186H745" class="wire blue"/>
+    <path d="M669 255H702V248H745" class="wire green"/>
+    <rect x="745" y="159" width="253" height="120" rx="9" class="green-box"/>
+    <text x="871.5" y="187" text-anchor="middle" class="label">0 MW scarcity switch</text>
+    <text x="871.5" y="216" text-anchor="middle" class="detail">Margin ≥ 0 → base prices</text>
+    <text x="871.5" y="242" text-anchor="middle" class="detail">Margin &lt; 0 → scarcity medians</text>
+    <path d="M998 219H1030" class="wire gray"/>
+    <rect x="1030" y="186" width="119" height="66" rx="9" class="gray-box"/>
+    <text x="1089.5" y="212" text-anchor="middle" class="label">Final prices</text>
+    <text x="1089.5" y="234" text-anchor="middle" class="detail">Four markets</text>
+  </g>
+
+  <!-- Combination: only the Energy base price retains the 0.5h release. -->
+  <g>
+    <rect x="31" y="338" width="1138" height="292" rx="14" class="panel"/>
+    <text x="52" y="370" class="heading">After · The 0.5h update feeds only the Energy base price</text>
+    <rect x="53" y="392" width="232" height="60" rx="9" class="orange-box"/>
+    <text x="169" y="417" text-anchor="middle" class="label">3h + 2h + 1h + 0.5h</text>
+    <text x="169" y="438" text-anchor="middle" class="detail">Keep the latest Energy update</text>
+    <path d="M285 422H346" class="wire orange"/>
+    <rect x="346" y="392" width="323" height="60" rx="9" class="orange-box"/>
+    <text x="507.5" y="417" text-anchor="middle" class="label">Four-version price TCN</text>
+    <text x="507.5" y="438" text-anchor="middle" class="detail">Take only its Energy base price</text>
+
+    <rect x="53" y="501" width="232" height="84" rx="9" class="blue-box"/>
+    <text x="169" y="535" text-anchor="middle" class="label">3h + 2h + 1h</text>
+    <text x="169" y="560" text-anchor="middle" class="detail">Inputs available one hour ahead</text>
+    <path d="M285 543H314V499H346" class="wire blue"/>
+    <path d="M285 543H314V577H346" class="wire green"/>
+    <rect x="346" y="469" width="323" height="60" rx="9" class="blue-box"/>
+    <text x="507.5" y="494" text-anchor="middle" class="label">Three-version price TCN</text>
+    <text x="507.5" y="515" text-anchor="middle" class="detail">Primary, Contingency and Regulation base prices</text>
+    <rect x="346" y="547" width="323" height="60" rx="9" class="green-box"/>
+    <text x="507.5" y="573" text-anchor="middle" class="label">Three-version margin TCN</text>
+    <text x="507.5" y="594" text-anchor="middle" class="detail">Predicted margin controls all four markets</text>
+
+    <path d="M669 422H705V453H745" class="wire orange"/>
+    <path d="M669 499H745" class="wire blue"/>
+    <path d="M669 577H705V545H745" class="wire green"/>
+    <rect x="745" y="429" width="253" height="143" rx="9" class="green-box"/>
+    <text x="871.5" y="463" text-anchor="middle" class="label">Same 0 MW switch rule</text>
+    <text x="871.5" y="500" text-anchor="middle" class="detail">Margin ≥ 0 → base prices</text>
+    <text x="871.5" y="536" text-anchor="middle" class="detail">Margin &lt; 0 → scarcity medians</text>
+    <path d="M998 500H1030" class="wire gray"/>
+    <rect x="1030" y="467" width="119" height="66" rx="9" class="gray-box"/>
+    <text x="1089.5" y="493" text-anchor="middle" class="label">Final prices</text>
+    <text x="1089.5" y="515" text-anchor="middle" class="detail">Four markets</text>
+  </g>
+</svg>

@@ -13,9 +13,10 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from torch.utils.data import DataLoader, Dataset
 import yaml
 
-from dataset_preprocessing import PRICE_COLUMNS
-from forecast_data import HERE, WIDE_CSV, PriceWindows, make_dataloaders, make_november_inputs
-from models.tcn import SharedForecaster
+from dataset_preprocessing import CALENDAR_COLUMNS, PRICE_COLUMNS
+from forecast_data import (HERE, WIDE_CSV, PriceWindows, make_dataloaders,
+                           make_november_inputs, target_calendar_ids)
+from models.tcn import CALENDAR_FUSIONS, MARKET_ONLY_MODES, SharedForecaster
 from scarcity import adjust_prices, read_margins
 
 
@@ -27,6 +28,8 @@ class JointWindows(Dataset):
         self.windows = windows
         self.latest = latest
         self.margin = margin
+        # target_periods already follows the dataset's local sample order.
+        self.calendar_ids = target_calendar_ids(windows.target_periods)
 
     def __len__(self):
         return len(self.windows)
@@ -34,7 +37,8 @@ class JointWindows(Dataset):
     def __getitem__(self, item):
         history, current, prices = self.windows[item]
         index = self.windows.indices[item]
-        return history, current, self.latest[index], torch.cat((prices, self.margin[index:index + 1]))
+        target = torch.cat((prices, self.margin[index:index + 1]))
+        return history, current, self.latest[index], self.calendar_ids[item], target
 
 
 def fit_scale(values):
@@ -48,9 +52,9 @@ def run_epoch(model, loader, device, loss_fn, optimizer=None, margin_boundary=No
     model.train(optimizer is not None)
     total = 0.0
     with torch.set_grad_enabled(optimizer is not None):
-        for history, current, latest, target in loader:
-            history, current, latest, target = (value.to(device) for value in (history, current, latest, target))
-            predicted = model(history, current, latest)
+        for batch in loader:
+            history, current, latest, calendar_ids, target = (value.to(device) for value in batch)
+            predicted = model(history, current, latest, calendar_ids)
             # Four price errors count together as one task. Margin has equal task weight.
             if margin_boundary is None:
                 margin_loss = loss_fn(predicted[:, 4], target[:, 4])
@@ -82,10 +86,12 @@ def normalize(values, center, width):
     return torch.tensor((values - center) / width, dtype=torch.float32)
 
 
-def build_model(config, features, latest_count, device):
-    return SharedForecaster(features, latest_count, **{
-        k: v for k, v in config["model"].items() if k != "name"
-    }).to(device)
+def build_model(config, columns, latest_count, device):
+    settings = {key: value for key, value in config["model"].items() if key != "name"}
+    # Select the continuous target features by name rather than by column position.
+    market_columns = [i for i, name in enumerate(columns) if name not in CALENDAR_COLUMNS]
+    return SharedForecaster(len(columns), latest_count, market_columns=market_columns,
+                            **settings).to(device)
 
 
 def make_optimizer(model, settings):
@@ -97,8 +103,8 @@ def predict(model, loader, device):
     model.eval()
     with torch.no_grad():
         return np.concatenate([
-            model(history.to(device), current.to(device), update.to(device)).cpu().numpy()
-            for history, current, update, _ in loader
+            model(*(value.to(device) for value in batch[:-1])).cpu().numpy()
+            for batch in loader
         ])
 
 
@@ -152,9 +158,10 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_
     prices = raw[list(PRICE_COLUMNS)].to_numpy(dtype=float)
     latest = latest_features(raw)
     x_center, x_width = fit_scale(x[:fit[-1] + 1])
-    weekend = columns.index("is_weekend")
-    if np.quantile(x[:fit[-1] + 1, weekend], 0.25) == np.quantile(x[:fit[-1] + 1, weekend], 0.75):
-        x_width[weekend] = 1.0
+    if "is_weekend" in columns:
+        weekend = columns.index("is_weekend")
+        if np.quantile(x[:fit[-1] + 1, weekend], 0.25) == np.quantile(x[:fit[-1] + 1, weekend], 0.75):
+            x_width[weekend] = 1.0
     y_center = np.median(prices[fit], axis=0)
     y_width = np.diff(np.percentile(prices[fit], (25, 75), axis=0), axis=0)[0]
     y_width[y_width == 0] = 1.0
@@ -166,7 +173,7 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_
                                      normalize(margin, margin_center, margin_width)),
                         batch_size=training["batch_size"], shuffle=True)
     torch.manual_seed(training["seed"])
-    model = build_model(config, len(columns), latest.shape[1], device)
+    model = build_model(config, columns, latest.shape[1], device)
     optimizer = make_optimizer(model, training)
     loss_fn = nn.HuberLoss(delta=training["huber_delta"])
     losses = []
@@ -179,14 +186,17 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_
 
     joined = normalize(np.concatenate([x[-window:], future[columns].to_numpy()]), x_center, x_width)
     updates = normalize(latest_features(future), latest_center, latest_width)
+    calendar_ids = target_calendar_ids(future.period_sgt)
     model.eval()
     outputs = []
     with torch.no_grad():
         for start in range(0, len(future), 128):
-            indices = range(start, min(start + 128, len(future)))
+            stop = min(start + 128, len(future))
+            indices = range(start, stop)
             history = torch.stack([joined[i:i + window] for i in indices]).to(device)
-            current = joined[[i + window for i in indices]].to(device)
-            outputs.append(model(history, current, updates[list(indices)].to(device)).cpu().numpy())
+            current = joined[start + window:stop + window].to(device)
+            outputs.append(model(history, current, updates[start:stop].to(device),
+                                 calendar_ids[start:stop].to(device)).cpu().numpy())
     prediction = np.concatenate(outputs)
     base = y_center + y_width * np.sinh(prediction[:, :4])
     predicted_margin = prediction[:, 4] * margin_width + margin_center
@@ -202,6 +212,7 @@ def refit_november(config, raw, margin, scales, best_epoch, device, out, margin_
     torch.save(model.state_dict(), out / "november_model.pt")
     pd.DataFrame(losses).to_csv(out / "november_refit_loss.csv", index=False)
     metadata = {"fit_samples": len(fit), "epochs": best_epoch, "input_columns": columns,
+                "model": config["model"],
                 "history_window_steps": window, "training_last_period": str(time.iloc[fit[-1]]),
                 "first_november_decision": str(first_decision), "triggers": int(triggered.sum()),
                 "x_median": x_center.tolist(), "x_scale": x_width.tolist(),
@@ -218,6 +229,8 @@ def main():
     parser.add_argument("--run-name", default="shared_price_margin")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--seed", type=int, help="Override the training seed for a controlled experiment")
+    parser.add_argument("--calendar-fusion", choices=CALENDAR_FUSIONS,
+                        help="Override the calendar architecture for a new experiment")
     parser.add_argument("--deterministic", action="store_true",
                         help="Require deterministic PyTorch operations within this environment")
     parser.add_argument("--margin-near-zero-weight", type=float, default=0.0,
@@ -239,25 +252,38 @@ def main():
         parser.error("--ema-decay requires --backtest-only and a decay strictly between zero and one")
     if not np.isfinite(args.margin_near_zero_weight) or args.margin_near_zero_weight < 0:
         parser.error("--margin-near-zero-weight must be finite and nonnegative")
+    if args.refit_only and args.calendar_fusion is not None:
+        parser.error("--refit-only uses the architecture saved by the backtest")
     if args.deterministic:
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
         torch.use_deterministic_algorithms(True)
         torch.backends.cudnn.benchmark = False
     config = yaml.safe_load((HERE / "config.yaml").read_text(encoding="utf-8"))
+    if args.calendar_fusion is not None:
+        config["model"]["calendar_fusion"] = args.calendar_fusion
+    out = HERE / "outputs" / args.run_name
     training = config["training"]
     if args.seed is not None:
         training["seed"] = args.seed
+    if args.refit_only:
+        settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))
+        training["seed"] = settings.get("seed", training["seed"])
+        # Resolve the saved architecture before choosing continuous input columns.
+        config["model"].update(settings.get("model", {"calendar_fusion": "baseline"}))
+    calendar_fusion = config["model"].get("calendar_fusion", "baseline")
+    if calendar_fusion not in CALENDAR_FUSIONS:
+        parser.error(f"model.calendar_fusion must be one of {', '.join(CALENDAR_FUSIONS)}")
     torch.manual_seed(training["seed"])
     torch.set_num_threads(min(4, torch.get_num_threads()))
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is not available in this Python environment")
     device = torch.device(("cuda" if torch.cuda.is_available() else "cpu")
                           if args.device == "auto" else args.device)
-    out = HERE / "outputs" / args.run_name
     out.mkdir(parents=True, exist_ok=True)
 
     original, scales = make_dataloaders(validation_start=args.validation_start,
-                                        test_start=args.test_start, test_end=args.test_end)
+                                        test_start=args.test_start, test_end=args.test_end,
+                                        include_calendar_columns=calendar_fusion not in MARKET_ONLY_MODES)
     windows = {split: loader.dataset for split, loader in original.items()}
     fit = windows["train"].indices
     margin = read_margins()
@@ -271,8 +297,6 @@ def main():
         ):
             raise ValueError("Latest forecast rows do not match the training windows")
     if args.refit_only:
-        settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))
-        training["seed"] = settings.get("seed", training["seed"])
         refit_november(config, raw, margin, scales, settings["best_epoch"], device, out,
                        settings.get("margin_near_zero_weight", 0.0))
         return
@@ -286,7 +310,7 @@ def main():
                           batch_size=training["batch_size"], shuffle=split == "train")
         for split, window in windows.items()
     }
-    model = build_model(config, len(scales["input_columns"]), latest.shape[1], device)
+    model = build_model(config, scales["input_columns"], latest.shape[1], device)
     optimizer = make_optimizer(model, training)
     loss_fn = nn.HuberLoss(delta=training["huber_delta"])
     ema = (AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(args.ema_decay))
@@ -298,7 +322,7 @@ def main():
     gain = args.margin_near_zero_weight
     boundary = (float(margin_center), float(margin_width), gain) if gain else None
     started = perf_counter()
-    print(f"Training one shared model on {device}", flush=True)
+    print(f"Training one shared model on {device} (calendar: {model.calendar_fusion})", flush=True)
     for epoch in range(1, training["max_epochs"] + 1):
         active_ema = ema if epoch > ema_warmup else None
         train_loss = run_epoch(model, loaders["train"], device, loss_fn, optimizer, boundary, active_ema)
@@ -359,6 +383,12 @@ def main():
     summary.to_csv(out / "metrics.csv", index=False)
     scarce = margin[test] < 0
     details = {"device": str(device), "torch_version": str(torch.__version__),
+               "model": config["model"],
+               "input_columns": list(scales["input_columns"]),
+               "training_last_period": scales["training_last_period"],
+               "validation_start": scales["validation_start"], "test_start": scales["test_start"],
+               "price_iqr": scales["y_scale"].tolist(),
+               "scarcity_prices": severe_prices.tolist() if severe_prices is not None else None,
                "seed": training["seed"], "training_seconds": elapsed, "epochs": len(records),
                "deterministic": args.deterministic, "margin_near_zero_weight": gain,
                "best_epoch": best_epoch, "trainable_parameters": sum(p.numel() for p in model.parameters()),

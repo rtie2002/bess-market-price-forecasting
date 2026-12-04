@@ -22,6 +22,8 @@ model:
   kernel_size: 3
   dropout: 0.1
   head_hidden: 16
+  calendar_fusion: baseline  # use film_only or adaln_only for calendar conditioning only
+  calendar_embedding_dims: [4, 2]  # half-hour slot and day of week
 
 training:
   seed: 42

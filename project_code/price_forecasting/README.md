@@ -6,7 +6,7 @@ Open [run_forecast.py](run_forecast.py) in VS Code and click **Run Python File**
 python project_code/price_forecasting/run_forecast.py
 ```
 
-Every default run trains one shared TCN from scratch, evaluates it on October, and refits the same architecture for November. It has four price heads and one capacity-margin head. All heads see the forecasts available at 1h; only Energy receives the 0.5h target-period forecast and its revisions. A negative predicted margin still triggers the training-set scarcity prices.
+Every default run trains one shared TCN from scratch, evaluates it on October, and refits the same architecture for November. It has four price heads and one capacity-margin head. All heads see the forecasts available at 1h. Only Energy receives the 0.5h target-period forecast and its revisions. A negative predicted margin triggers the training-set scarcity prices. Set `model.calendar_fusion` in `config.yaml` to `film_only` or `adaln_only` to supply all calendar information through a single conditioning block. The [calendar design and GPU results (中文)](docs/CALENDAR_CONDITIONING_ZH.md) describe the configurations.
 
 | Location | Responsibility |
 | --- | --- |

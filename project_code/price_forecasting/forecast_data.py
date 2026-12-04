@@ -16,6 +16,15 @@ HERE = Path(__file__).resolve().parent
 WIDE_CSV = DATASET_DIR / "training_forecasts_wide_with_prices.csv"
 NOVEMBER_CSV = HERE.parents[1] / "Phase_1_Competition_Test_Dataset" / "november_pre_dispatch_forecasts.csv"
 
+
+def target_calendar_ids(periods: pd.Series) -> torch.Tensor:
+    """Return [slot of day, day of week] for each target period in Singapore time."""
+    time = periods.dt.tz_convert("Asia/Singapore")
+    slot = 2 * time.dt.hour + time.dt.minute // 30
+    # Use integer lookup indices. Unlike the continuous inputs, these are not scaled.
+    return torch.from_numpy(np.column_stack((slot, time.dt.dayofweek)).astype(np.int64))
+
+
 class PriceWindows(Dataset):
     """Return historical X, target-period X, and four price labels per sample."""
 
@@ -37,7 +46,8 @@ class PriceWindows(Dataset):
 
 def make_dataloaders(config_path: Path = HERE / "config.yaml", *,
                      validation_start: str | None = None, test_start: str | None = None,
-                     test_end: str | None = None) -> tuple[dict, dict]:
+                     test_end: str | None = None,
+                     include_calendar_columns: bool = True) -> tuple[dict, dict]:
     """Read the saved dataset and build chronological train/valid/test loaders.
 
     The wide CSV has all four forecast vintages. Only vintages issued by the
@@ -75,8 +85,9 @@ def make_dataloaders(config_path: Path = HERE / "config.yaml", *,
         *(f"forecast_solar_mw_{lead_tag(lead)}" for lead in available),
         *(f"known_outage_mw_at_issue_{lead_tag(lead)}" for lead in available),
         "forecast_net_demand_mw",
-        *CALENDAR_COLUMNS,
     )
+    if include_calendar_columns:
+        input_columns += CALENDAR_COLUMNS
 
     # The first validation forecast is made before its target period, so
     # exclude training labels whose delivery ends after that decision.
